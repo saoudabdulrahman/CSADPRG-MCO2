@@ -31,3 +31,16 @@ This major course output presents the development of a Data Analysis Pipeline th
 | ----- | ------- |
 | REQ-0010 | Application should be developed / built on the following programming languages: ● R ● JavaScript ● Kotlin ● Rust |
 | REQ-0011 | Provision for output standardization: Generate identical CSV files for each report (comma-formatted numbers, rounded to 2 decimals); one run command per language (e.g., Rscript main.R, node index.js). |
+
+## CHECKLIST
+- [x] REQ-0001
+- [x] REQ-0002
+- [ ] REQ-0003
+- [ ] REQ-0004
+- [ ] REQ-0005
+- [ ] REQ-0006
+- [ ] REQ-0007
+- [ ] REQ-0008
+- [ ] REQ-0009
+- [ ] REQ-0010
+- [ ] REQ-0011
