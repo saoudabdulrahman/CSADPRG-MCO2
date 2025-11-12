@@ -2,7 +2,7 @@
 
 ## INTRODUCTION
 
-#### This major course output presents the development of a Data Analysis Pipeline that demonstrates fundamental concepts in programming paradigms and data processing. The application is designed to ingest a real-world CSV dataset on DPWH flood control projects, perform preprocessing, and generate three tabular reports to facilitate analysis of infrastructure trends, financial efficiencies, and performance metrics. A key component of this project is the use of libraries or packages to process the data.
+This major course output presents the development of a Data Analysis Pipeline that demonstrates fundamental concepts in programming paradigms and data processing. The application is designed to ingest a real-world CSV dataset on DPWH flood control projects, perform preprocessing, and generate three tabular reports to facilitate analysis of infrastructure trends, financial efficiencies, and performance metrics. **A key component of this project is the use of libraries or packages to process the data.**
 
 ## FUNCTIONAL SPECIFICATIONS
 
