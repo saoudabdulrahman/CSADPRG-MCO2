@@ -1,0 +1,394 @@
+const readline = require("readline");
+const fs = require("fs");
+const csv = require("csv-parser");
+
+const rl = readline.createInterface({
+  input: process.stdin,
+  output: process.stdout,
+});
+
+// Helper function to prompt user for input
+// Returns a Promise that resolves with the user's answer
+const askQuestion = (query) => {
+  return new Promise((resolve) => {
+    rl.question(query, (answer) => resolve(answer));
+  });
+};
+
+// Helper function to validate and parse date
+function isValidDate(dateStr) {
+  // This regex matches:
+  // ^      - Start of the string
+  // \d{4}  - Exactly four digits (YYYY)
+  // -      - A literal hyphen
+  // \d{2}  - Exactly two digits (MM)
+  // -      - A literal hyphen
+  // \d{2}  - Exactly two digits (DD)
+  // $      - End of the string
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return (
+    date.getFullYear() === year &&
+    date.getMonth() === month - 1 &&
+    date.getDate() === day
+  );
+}
+
+async function readData(filePath) {
+  return new Promise((resolve) => {
+    const allRows = [];
+    let totalRows = 0;
+    let invalidDateCount = 0;
+    let missingValueCount = 0;
+    const errors = [];
+
+    // Helper to log errors (max 5)
+    const logError = (msg) => {
+      if (errors.length < 5) errors.push(msg);
+    };
+
+    fs.createReadStream(filePath)
+      .pipe(csv())
+      .on("data", (row) => {
+        totalRows++;
+        const lineNum = totalRows + 1; // Account for header
+
+        // Validate required fields
+        if (!row.StartDate || !row.ProjectId || !row.ProjectName) {
+          missingValueCount++;
+          logError(`Row ${lineNum}: Missing required values`);
+          return;
+        }
+
+        // Validate date format and value
+        if (!isValidDate(row.StartDate)) {
+          invalidDateCount++;
+          logError(`Row ${lineNum}: Invalid date '${row.StartDate}'`);
+          return;
+        }
+
+        // Filter for years 2021-2023
+        const year = parseInt(row.StartDate.split("-")[0]);
+        if (year >= 2021 && year <= 2023) {
+          allRows.push(row);
+        }
+      })
+      .on("end", () => {
+        // Display validation results only if there are errors
+        const totalErrors = invalidDateCount + missingValueCount;
+        if (totalErrors > 0) {
+          console.log(`\nValidation Results:`);
+          console.log(
+            `  - Invalid dates detected: ${invalidDateCount.toLocaleString()}`
+          );
+          console.log(
+            `  - Missing values detected: ${missingValueCount.toLocaleString()}`
+          );
+          console.log(`  - Total errors: ${totalErrors.toLocaleString()}`);
+
+          if (errors.length > 0) {
+            console.log(`\nSample errors (first ${errors.length}):`);
+            errors.forEach((err) => console.log(`  ${err}`));
+          }
+          console.log(""); // Empty line for spacing
+        }
+
+        // Calculate provincial averages for lat/long imputation
+        const provincialAverages = {};
+        allRows.forEach((row) => {
+          const province = row.Province;
+          const lat = parseFloat(row.ProjectLatitude);
+          const long = parseFloat(row.ProjectLongitude);
+
+          if (province && !isNaN(lat) && !isNaN(long)) {
+            if (!provincialAverages[province]) {
+              provincialAverages[province] = {
+                latSum: 0,
+                longSum: 0,
+                count: 0,
+              };
+            }
+            provincialAverages[province].latSum += lat;
+            provincialAverages[province].longSum += long;
+            provincialAverages[province].count++;
+          }
+        });
+
+        // Convert sums to averages
+        for (const province in provincialAverages) {
+          const { latSum, longSum, count } = provincialAverages[province];
+          provincialAverages[province] = {
+            avgLat: latSum / count,
+            avgLong: longSum / count,
+          };
+        }
+
+        // Clean data and compute derived fields
+        let imputedCount = 0;
+        const processedRows = allRows.map((row) => {
+          // Convert financial fields to floats
+          const approvedBudget = parseFloat(row.ApprovedBudgetForContract) || 0;
+          const contractCost = parseFloat(row.ContractCost) || 0;
+
+          // Impute missing lat/long with provincial averages
+          let lat = parseFloat(row.ProjectLatitude);
+          let long = parseFloat(row.ProjectLongitude);
+
+          if ((isNaN(lat) || isNaN(long)) && provincialAverages[row.Province]) {
+            lat = provincialAverages[row.Province].avgLat;
+            long = provincialAverages[row.Province].avgLong;
+            imputedCount++;
+          }
+
+          // Calculate derived fields
+          const costSavings = approvedBudget - contractCost;
+          const delayDays =
+            row.StartDate && row.ActualCompletionDate
+              ? Math.floor(
+                  (new Date(row.ActualCompletionDate) -
+                    new Date(row.StartDate)) /
+                    (1000 * 60 * 60 * 24)
+                )
+              : 0;
+
+          return {
+            ...row,
+            ApprovedBudgetForContract: approvedBudget,
+            ContractCost: contractCost,
+            ProjectLatitude: lat,
+            ProjectLongitude: long,
+            CostSavings: costSavings,
+            CompletionDelayDays: delayDays,
+          };
+        });
+
+        // Log data cleaning summary
+        if (imputedCount > 0) {
+          console.log(
+            `Data cleaning: ${imputedCount.toLocaleString()} rows had missing lat/long imputed with provincial averages`
+          );
+        }
+
+        console.log(
+          `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for 2021-2023)\n`
+        );
+
+        resolve(processedRows);
+      })
+      .on("error", (error) => {
+        if (error.code === "ENOENT") {
+          console.log(`\nError reading file: ${error.message}`);
+        } else {
+          console.log(`\nError parsing CSV: ${error.message}`);
+        }
+        resolve(null);
+      });
+  });
+}
+
+// Calculate median of an array
+function calculateMedian(values) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
+}
+
+// Generate Report 1: Regional Flood Mitigation Efficiency Summary
+async function generateReport1(data) {
+  // Group data by MainIsland and Region
+  const groupedData = {};
+
+  data.forEach((row) => {
+    const mainIsland = row.MainIsland;
+    const region = row.Region;
+    const key = `${mainIsland}|${region}`;
+
+    if (!groupedData[key]) {
+      groupedData[key] = {
+        mainIsland,
+        region,
+        approvedBudgets: [],
+        costSavings: [],
+        delayDays: [],
+        delaysOver30: 0,
+        totalProjects: 0,
+      };
+    }
+
+    const approvedBudget = row.ApprovedBudgetForContract || 0;
+    const costSavings = row.CostSavings || 0;
+    const delayDays = row.CompletionDelayDays || 0;
+
+    groupedData[key].approvedBudgets.push(approvedBudget);
+    groupedData[key].costSavings.push(costSavings);
+    groupedData[key].delayDays.push(delayDays);
+    groupedData[key].totalProjects++;
+
+    if (delayDays > 30) {
+      groupedData[key].delaysOver30++;
+    }
+  });
+
+  // Calculate aggregates and efficiency score
+  const reportData = Object.values(groupedData).map((group) => {
+    const totalApprovedBudget = group.approvedBudgets.reduce(
+      (sum, val) => sum + val,
+      0
+    );
+    const medianCostSavings = calculateMedian(group.costSavings);
+    const avgDelayDays =
+      group.delayDays.reduce((sum, val) => sum + val, 0) /
+      group.delayDays.length;
+    const percentDelaysOver30 =
+      (group.delaysOver30 / group.totalProjects) * 100;
+
+    // Efficiency Score: (median savings / average delay) * 100, normalized to 0-100
+    let efficiencyScore = 0;
+    if (avgDelayDays > 0) {
+      const rawScore = (medianCostSavings / avgDelayDays) * 100;
+      // Normalize to 0-100 scale using min-max normalization
+      // This will be relative to the max score in the dataset
+      efficiencyScore = rawScore;
+    }
+
+    return {
+      MainIsland: group.mainIsland,
+      Region: group.region,
+      TotalApprovedBudget: totalApprovedBudget,
+      MedianCostSavings: medianCostSavings,
+      AvgCompletionDelayDays: avgDelayDays,
+      PercentDelaysOver30Days: percentDelaysOver30,
+      EfficiencyScore: efficiencyScore,
+    };
+  });
+
+  // Normalize efficiency scores to 0-100 range
+  const maxScore = Math.max(...reportData.map((r) => r.EfficiencyScore));
+  const minScore = Math.min(...reportData.map((r) => r.EfficiencyScore));
+
+  if (maxScore > minScore) {
+    reportData.forEach((row) => {
+      row.EfficiencyScore =
+        ((row.EfficiencyScore - minScore) / (maxScore - minScore)) * 100;
+    });
+  }
+
+  // Sort by EfficiencyScore descending
+  reportData.sort((a, b) => b.EfficiencyScore - a.EfficiencyScore);
+
+  // Convert to CSV
+  const csvHeader =
+    "MainIsland,Region,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore";
+  const csvRows = reportData.map(
+    (row) =>
+      `${row.MainIsland},${row.Region},${row.TotalApprovedBudget.toFixed(
+        2
+      )},${row.MedianCostSavings.toFixed(
+        2
+      )},${row.AvgCompletionDelayDays.toFixed(
+        2
+      )},${row.PercentDelaysOver30Days.toFixed(
+        2
+      )},${row.EfficiencyScore.toFixed(2)}`
+  );
+  const csvContent = [csvHeader, ...csvRows].join("\n");
+
+  // Write to file
+  const outputFile = "report1_regional_summary.csv";
+  fs.writeFile(outputFile, csvContent, "utf-8", (err) => {
+    if (err) {
+      console.error(err);
+    } else {
+      // file written successfully
+    }
+  });
+
+  return reportData;
+}
+
+// Generate Report 2: Top Contractors Performance Ranking
+async function generateReport2(data) {}
+
+// Display Report 1
+function displayReport1(reportData) {
+  console.log("Report 1: Regional Flood Mitigation Efficiency Summary\n");
+  console.log("Regional Flood Mitigation Efficiency Summary");
+  console.log("(Filtered: 2021-2023 Projects)\n");
+  console.log(
+    "| Region                           | MainIsland | TotalBudget       | MedianSavings | AvgDelay | HighDelayPct | EfficiencyScore |"
+  );
+  console.log(
+    "|----------------------------------|------------|-------------------|---------------|----------|--------------|-----------------|"
+  );
+
+  reportData.forEach((row) => {
+    const region = row.Region.padEnd(32);
+    const island = row.MainIsland.padEnd(10);
+    const budget = row.TotalApprovedBudget.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).padEnd(17);
+    const savings = row.MedianCostSavings.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).padEnd(13);
+    const delay = row.AvgCompletionDelayDays.toFixed(1).padEnd(8);
+    const pct = row.PercentDelaysOver30Days.toFixed(2).padEnd(12);
+    const score = row.EfficiencyScore.toFixed(2).padEnd(15);
+
+    console.log(
+      `| ${region} | ${island} | ${budget} | ${savings} | ${delay} | ${pct} | ${score} |`
+    );
+  });
+
+  console.log(`\n(Full table exported to report1_regional_summary.csv)\n`);
+}
+
+async function showMenu() {
+  let running = true;
+  let loadedData = null;
+
+  while (running) {
+    console.log("Select Language Implementation:");
+    console.log("[1] Load the file");
+    console.log("[2] Generate Reports\n");
+
+    const choice = await askQuestion("Enter Choice: ");
+
+    if (choice === "1") {
+      loadedData = await readData("dpwh_flood_control_projects.csv");
+      if (!loadedData) {
+        running = false;
+      }
+    } else if (choice === "2") {
+      if (!loadedData) {
+        console.log("Error: Please load the file first (option 1)\n");
+      } else {
+        console.log("\nGenerating Reports...");
+
+        // Generate all reports
+        const report1Data = await generateReport1(loadedData);
+        // const report2Data = await generateReport2(loadedData);
+        // const report3Data = await generateReport3(loadedData);
+        console.log("Outputs saved to individual files...\n");
+
+        // Display all reports
+        displayReport1(report1Data);
+        // displayReport2(report2Data);
+        // displayReport3(report3Data);
+
+        running = false;
+      }
+    } else {
+      console.log("Invalid choice. Please try again.\n");
+    }
+  }
+
+  rl.close();
+}
+
+showMenu();
