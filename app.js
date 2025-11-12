@@ -1,6 +1,6 @@
-const readline = require("readline");
-const fs = require("fs");
-const csv = require("csv-parser");
+const readline = require('readline');
+const fs = require('fs');
+const csv = require('csv-parser');
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -26,7 +26,7 @@ function isValidDate(dateStr) {
   // \d{2}  - Exactly two digits (DD)
   // $      - End of the string
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
-  const [year, month, day] = dateStr.split("-").map(Number);
+  const [year, month, day] = dateStr.split('-').map(Number);
   const date = new Date(year, month - 1, day);
   return (
     date.getFullYear() === year &&
@@ -50,7 +50,7 @@ async function readData(filePath) {
 
     fs.createReadStream(filePath)
       .pipe(csv())
-      .on("data", (row) => {
+      .on('data', (row) => {
         totalRows++;
         const lineNum = totalRows + 1; // Account for header
 
@@ -69,12 +69,12 @@ async function readData(filePath) {
         }
 
         // Filter for years 2021-2023
-        const year = parseInt(row.StartDate.split("-")[0]);
+        const year = parseInt(row.StartDate.split('-')[0]);
         if (year >= 2021 && year <= 2023) {
           allRows.push(row);
         }
       })
-      .on("end", () => {
+      .on('end', () => {
         // Display validation results only if there are errors
         const totalErrors = invalidDateCount + missingValueCount;
         if (totalErrors > 0) {
@@ -91,7 +91,7 @@ async function readData(filePath) {
             console.log(`\nSample errors (first ${errors.length}):`);
             errors.forEach((err) => console.log(`  ${err}`));
           }
-          console.log(""); // Empty line for spacing
+          console.log(''); // Empty line for spacing
         }
 
         // Calculate provincial averages for lat/long imputation
@@ -176,8 +176,8 @@ async function readData(filePath) {
 
         resolve(processedRows);
       })
-      .on("error", (error) => {
-        if (error.code === "ENOENT") {
+      .on('error', (error) => {
+        if (error.code === 'ENOENT') {
           console.log(`\nError reading file: ${error.message}`);
         } else {
           console.log(`\nError parsing CSV: ${error.message}`);
@@ -282,7 +282,7 @@ async function generateReport1(data) {
 
   // Convert to CSV
   const csvHeader =
-    "MainIsland,Region,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore";
+    'MainIsland,Region,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore';
   const csvRows = reportData.map(
     (row) =>
       `${row.MainIsland},${row.Region},${row.TotalApprovedBudget.toFixed(
@@ -295,11 +295,11 @@ async function generateReport1(data) {
         2
       )},${row.EfficiencyScore.toFixed(2)}`
   );
-  const csvContent = [csvHeader, ...csvRows].join("\n");
+  const csvContent = [csvHeader, ...csvRows].join('\n');
 
   // Write to file
-  const outputFile = "report1_regional_summary.csv";
-  fs.writeFile(outputFile, csvContent, "utf-8", (err) => {
+  const outputFile = 'report1_regional_summary.csv';
+  fs.writeFile(outputFile, csvContent, 'utf-8', (err) => {
     if (err) {
       console.error(err);
     } else {
@@ -315,24 +315,24 @@ async function generateReport2(data) {}
 
 // Display Report 1
 function displayReport1(reportData) {
-  console.log("Report 1: Regional Flood Mitigation Efficiency Summary\n");
-  console.log("Regional Flood Mitigation Efficiency Summary");
-  console.log("(Filtered: 2021-2023 Projects)\n");
+  console.log('Report 1: Regional Flood Mitigation Efficiency Summary\n');
+  console.log('Regional Flood Mitigation Efficiency Summary');
+  console.log('(Filtered: 2021-2023 Projects)\n');
   console.log(
-    "| Region                           | MainIsland | TotalBudget       | MedianSavings | AvgDelay | HighDelayPct | EfficiencyScore |"
+    '| Region                           | MainIsland | TotalBudget       | MedianSavings | AvgDelay | HighDelayPct | EfficiencyScore |'
   );
   console.log(
-    "|----------------------------------|------------|-------------------|---------------|----------|--------------|-----------------|"
+    '|----------------------------------|------------|-------------------|---------------|----------|--------------|-----------------|'
   );
 
   reportData.forEach((row) => {
     const region = row.Region.padEnd(32);
     const island = row.MainIsland.padEnd(10);
-    const budget = row.TotalApprovedBudget.toLocaleString("en-US", {
+    const budget = row.TotalApprovedBudget.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
-    const savings = row.MedianCostSavings.toLocaleString("en-US", {
+    const savings = row.MedianCostSavings.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(13);
@@ -353,28 +353,28 @@ async function showMenu() {
   let loadedData = null;
 
   while (running) {
-    console.log("Select Language Implementation:");
-    console.log("[1] Load the file");
-    console.log("[2] Generate Reports\n");
+    console.log('Select Language Implementation:');
+    console.log('[1] Load the file');
+    console.log('[2] Generate Reports\n');
 
-    const choice = await askQuestion("Enter Choice: ");
+    const choice = await askQuestion('Enter Choice: ');
 
-    if (choice === "1") {
-      loadedData = await readData("dpwh_flood_control_projects.csv");
+    if (choice === '1') {
+      loadedData = await readData('dpwh_flood_control_projects.csv');
       if (!loadedData) {
         running = false;
       }
-    } else if (choice === "2") {
+    } else if (choice === '2') {
       if (!loadedData) {
-        console.log("Error: Please load the file first (option 1)\n");
+        console.log('Error: Please load the file first (option 1)\n');
       } else {
-        console.log("\nGenerating Reports...");
+        console.log('\nGenerating Reports...');
 
         // Generate all reports
         const report1Data = await generateReport1(loadedData);
         // const report2Data = await generateReport2(loadedData);
         // const report3Data = await generateReport3(loadedData);
-        console.log("Outputs saved to individual files...\n");
+        console.log('Outputs saved to individual files...\n');
 
         // Display all reports
         displayReport1(report1Data);
@@ -384,7 +384,7 @@ async function showMenu() {
         running = false;
       }
     } else {
-      console.log("Invalid choice. Please try again.\n");
+      console.log('Invalid choice. Please try again.\n');
     }
   }
 
