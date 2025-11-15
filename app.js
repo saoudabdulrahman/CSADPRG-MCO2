@@ -1,5 +1,6 @@
 const readline = require('readline');
 const fs = require('fs');
+const fsPromises = require('fs').promises;
 const csv = require('csv-parser');
 
 const rl = readline.createInterface({
