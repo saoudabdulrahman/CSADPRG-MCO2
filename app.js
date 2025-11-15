@@ -401,6 +401,9 @@ async function generateReport2(data) {
   return top15;
 }
 
+// Generate Report 3: Annual Project Type Cost Overrun Trends
+// async function generateReport3(data) {}
+
 // Display Report 1
 function displayReport1(reportData) {
   console.log('Report 1: Regional Flood Mitigation Efficiency Summary\n');
@@ -442,10 +445,10 @@ function displayReport2(reportData) {
   console.log('Top 15 Contractors by Total Contract Cost');
   console.log('(Filtered: Contractors with >=5 projects, 2021-2023)\n');
   console.log(
-    '| Rank | Contractor                                      | TotalCost         | NumProjects | AvgDelay | TotalSavings      | ReliabilityIndex | RiskFlag |'
+    '| Rank | Contractor                                      | TotalCost         | NumProjects | AvgDelay | TotalSavings      | ReliabilityIndex | RiskFlag  |'
   );
   console.log(
-    '|------|-------------------------------------------------|-------------------|----------|----------|-------------------|-------------|-----------|'
+    '|------|-------------------------------------------------|-------------------|-------------|----------|-------------------|------------------|-----------|'
   );
 
   reportData.forEach((row, index) => {
@@ -455,13 +458,13 @@ function displayReport2(reportData) {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
-    const projects = row.NumProjects.toString().padEnd(8);
+    const projects = row.NumProjects.toString().padEnd(11);
     const delay = row.AvgCompletionDelayDays.toFixed(1).padEnd(8);
     const savings = row.TotalCostSavings.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
-    const reliability = row.ReliabilityIndex.toFixed(2).padEnd(11);
+    const reliability = row.ReliabilityIndex.toFixed(2).padEnd(16);
     const risk = row.RiskFlag.padEnd(9);
 
     console.log(
@@ -471,6 +474,9 @@ function displayReport2(reportData) {
 
   console.log(`\n(Full table exported to report2_contractor_ranking.csv)\n`);
 }
+
+// Display Report 3
+// function displayReport3(reportData) {}
 
 async function showMenu() {
   let running = true;
