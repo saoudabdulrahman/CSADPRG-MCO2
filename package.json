@@ -12,7 +12,7 @@
   "author": "Saoud Abdulrahman",
   "license": "MIT",
   "dependencies": {
-    "csv-parser": "^3.2.0"
+    "csv-parse": "^6.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

@@ -6,9 +6,8 @@ Paradigm(s): Procedural, Asynchronous, Functional
 
 import * as readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import * as fsPromises from 'node:fs/promises';
-import * as fs from 'node:fs';
-import csv from 'csv-parser';
+import * as fs from 'node:fs/promises';
+import { parse } from 'csv-parse/sync';
 
 const rl = readline.createInterface({ input, output });
 
@@ -32,8 +31,155 @@ function isValidDate(dateStr) {
   );
 }
 
+const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([A-Za-z0-9]+)/i;
+
+function registerAlias(aliasMap, aliasId, contractId) {
+  const normalizedAlias = aliasId?.trim();
+  const normalizedContractId = contractId?.trim();
+  if (!normalizedAlias || !normalizedContractId) {
+    return;
+  }
+
+  if (!aliasMap.has(normalizedAlias)) {
+    aliasMap.set(normalizedAlias, new Set());
+  }
+
+  aliasMap.get(normalizedAlias).add(normalizedContractId);
+}
+
+function toNumeric(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.replace(/,/g, '').trim();
+    if (normalized === '') return null;
+    const parsed = Number(normalized);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function buildContractValueMap(records) {
+  const lookup = new Map();
+  const aliasMap = new Map();
+
+  records.forEach((row) => {
+    const contractId = row.ContractId?.trim();
+    if (!contractId) {
+      return;
+    }
+
+    const approvedBudget = toNumeric(row.ApprovedBudgetForContract);
+    const contractCost = toNumeric(row.ContractCost);
+
+    if (!lookup.has(contractId)) {
+      lookup.set(contractId, { budget: null, cost: null });
+    }
+
+    const existing = lookup.get(contractId);
+
+    if (approvedBudget !== null) {
+      existing.budget =
+        existing.budget === null
+          ? approvedBudget
+          : Math.max(existing.budget, approvedBudget);
+    }
+
+    if (contractCost !== null) {
+      existing.cost =
+        existing.cost === null
+          ? contractCost
+          : Math.max(existing.cost, contractCost);
+    }
+
+    const budgetClusterMatch =
+      typeof row.ApprovedBudgetForContract === 'string'
+        ? row.ApprovedBudgetForContract.match(CLUSTERED_CONTRACT_REGEX)
+        : null;
+    if (budgetClusterMatch) {
+      registerAlias(aliasMap, budgetClusterMatch[1], contractId);
+    }
+
+    const costClusterMatch =
+      typeof row.ContractCost === 'string'
+        ? row.ContractCost.match(CLUSTERED_CONTRACT_REGEX)
+        : null;
+    if (costClusterMatch) {
+      registerAlias(aliasMap, costClusterMatch[1], contractId);
+    }
+  });
+
+  return { contractLookup: lookup, aliasMap };
+}
+
+function resolveFinancialValue(
+  rawValue,
+  contractId,
+  contractLookup,
+  aliasLookup,
+  field
+) {
+  const numeric = toNumeric(rawValue);
+  if (numeric !== null) {
+    return {
+      value: numeric,
+      clustered: false,
+      resolved: true,
+      referenceId: null,
+    };
+  }
+
+  const clusterMatch =
+    typeof rawValue === 'string'
+      ? rawValue.match(CLUSTERED_CONTRACT_REGEX)
+      : null;
+  const lookupId =
+    (clusterMatch && clusterMatch[1]?.trim()) || contractId?.trim() || null;
+
+  const resolveFromLookup = (id) => {
+    if (!id) return null;
+    if (!contractLookup.has(id)) return null;
+    const refValue = contractLookup.get(id)[field];
+    if (refValue === null || refValue === undefined) return null;
+    return { refValue, referenceId: id };
+  };
+
+  const direct = resolveFromLookup(lookupId);
+  if (direct) {
+    return {
+      value: direct.refValue,
+      clustered: Boolean(clusterMatch),
+      resolved: true,
+      referenceId: direct.referenceId,
+    };
+  }
+
+  if (lookupId && aliasLookup.has(lookupId)) {
+    for (const aliasId of aliasLookup.get(lookupId)) {
+      const aliased = resolveFromLookup(aliasId);
+      if (aliased) {
+        return {
+          value: aliased.refValue,
+          clustered: Boolean(clusterMatch),
+          resolved: true,
+          referenceId: aliased.referenceId,
+        };
+      }
+    }
+  }
+
+  return {
+    value: null,
+    clustered: Boolean(clusterMatch),
+    resolved: false,
+    referenceId: lookupId,
+  };
+}
+
 async function readData(filePath) {
-  return new Promise((resolve) => {
+  try {
     const allRows = [];
     let totalRows = 0;
     let invalidDateCount = 0;
@@ -45,143 +191,211 @@ async function readData(filePath) {
       if (errors.length < 5) errors.push(msg);
     };
 
-    fs.createReadStream(filePath)
-      .pipe(csv())
-      .on('data', (row) => {
-        totalRows++;
-        const lineNum = totalRows + 1; // Account for header
+    const fileContent = await fs.readFile(filePath);
+    const records = parse(fileContent, {
+      columns: true,
+      skip_empty_lines: true,
+      trim: true,
+    });
 
-        // Validate required fields
-        if (!row.StartDate || !row.ProjectId || !row.ProjectName) {
-          missingValueCount++;
-          logError(`Row ${lineNum}: Missing required values`);
-          return;
-        }
+    const { contractLookup: contractValueLookup, aliasMap: clusterAliasMap } =
+      buildContractValueMap(records);
+    const clusterStats = {
+      budgetResolved: 0,
+      budgetUnresolved: 0,
+      costResolved: 0,
+      costUnresolved: 0,
+      unresolvedIds: new Set(),
+    };
 
-        // Validate date format and value
-        if (!isValidDate(row.StartDate)) {
-          invalidDateCount++;
-          logError(`Row ${lineNum}: Invalid date '${row.StartDate}'`);
-          return;
-        }
+    // Iterate parsed records (rows)
+    for (const row of records) {
+      totalRows++;
+      const lineNum = totalRows + 1; // Account for header
 
-        // Filter for years 2021-2023
-        const year = parseInt(row.StartDate.split('-')[0]);
-        if (year >= 2021 && year <= 2023) {
-          allRows.push(row);
-        }
-      })
-      .on('end', () => {
-        // Display validation results only if there are errors
-        const totalErrors = invalidDateCount + missingValueCount;
-        if (totalErrors > 0) {
-          console.log(`\nValidation Results:`);
-          console.log(
-            `  - Invalid dates detected: ${invalidDateCount.toLocaleString()}`
-          );
-          console.log(
-            `  - Missing values detected: ${missingValueCount.toLocaleString()}`
-          );
-          console.log(`  - Total errors: ${totalErrors.toLocaleString()}`);
-
-          if (errors.length > 0) {
-            console.log(`\nSample errors (first ${errors.length}):`);
-            errors.forEach((err) => console.log(`  ${err}`));
-          }
-          console.log(''); // Empty line for spacing
-        }
-
-        // Calculate provincial averages for lat/long imputation
-        const provincialAverages = {};
-        allRows.forEach((row) => {
-          const province = row.Province;
-          const lat = parseFloat(row.ProjectLatitude);
-          const long = parseFloat(row.ProjectLongitude);
-
-          if (province && !isNaN(lat) && !isNaN(long)) {
-            if (!provincialAverages[province]) {
-              provincialAverages[province] = {
-                latSum: 0,
-                longSum: 0,
-                count: 0,
-              };
-            }
-            provincialAverages[province].latSum += lat;
-            provincialAverages[province].longSum += long;
-            provincialAverages[province].count++;
-          }
-        });
-
-        // Convert sums to averages
-        for (const province in provincialAverages) {
-          const { latSum, longSum, count } = provincialAverages[province];
-          provincialAverages[province] = {
-            avgLat: latSum / count,
-            avgLong: longSum / count,
-          };
-        }
-
-        // Clean data and compute derived fields
-        let imputedCount = 0;
-        const processedRows = allRows.map((row) => {
-          // Convert financial fields to floats
-          const approvedBudget = parseFloat(row.ApprovedBudgetForContract) || 0;
-          const contractCost = parseFloat(row.ContractCost) || 0;
-
-          // Impute missing lat/long with provincial averages
-          let lat = parseFloat(row.ProjectLatitude);
-          let long = parseFloat(row.ProjectLongitude);
-
-          if ((isNaN(lat) || isNaN(long)) && provincialAverages[row.Province]) {
-            lat = provincialAverages[row.Province].avgLat;
-            long = provincialAverages[row.Province].avgLong;
-            imputedCount++;
-          }
-
-          // Calculate derived fields
-          const costSavings = approvedBudget - contractCost;
-          const delayDays =
-            row.StartDate && row.ActualCompletionDate
-              ? Math.floor(
-                  (new Date(row.ActualCompletionDate) -
-                    new Date(row.StartDate)) /
-                    (1000 * 60 * 60 * 24)
-                )
-              : 0;
-
-          return {
-            ...row,
-            ApprovedBudgetForContract: approvedBudget,
-            ContractCost: contractCost,
-            ProjectLatitude: lat,
-            ProjectLongitude: long,
-            CostSavings: costSavings,
-            CompletionDelayDays: delayDays,
-          };
-        });
-
-        // Log data cleaning summary
-        if (imputedCount > 0) {
-          console.log(
-            `Data cleaning: ${imputedCount.toLocaleString()} rows had missing lat/long imputed with provincial averages`
-          );
-        }
-
-        console.log(
-          `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for 2021-2023)\n`
-        );
-
-        resolve(processedRows);
-      })
-      .on('error', (err) => {
-        if (err.code === 'ENOENT') {
-          console.error(`\nError reading file: ${err.message}`);
+      const budgetResult = resolveFinancialValue(
+        row.ApprovedBudgetForContract,
+        row.ContractId,
+        contractValueLookup,
+        clusterAliasMap,
+        'budget'
+      );
+      if (budgetResult.clustered) {
+        if (budgetResult.resolved) {
+          clusterStats.budgetResolved++;
         } else {
-          console.error(`\nError parsing CSV: ${err.message}`);
+          clusterStats.budgetUnresolved++;
+          if (budgetResult.referenceId) {
+            clusterStats.unresolvedIds.add(budgetResult.referenceId);
+          }
         }
-        resolve(null);
-      });
-  });
+      }
+      row.ApprovedBudgetForContract = budgetResult.value ?? 0;
+
+      const costResult = resolveFinancialValue(
+        row.ContractCost,
+        row.ContractId,
+        contractValueLookup,
+        clusterAliasMap,
+        'cost'
+      );
+      if (costResult.clustered) {
+        if (costResult.resolved) {
+          clusterStats.costResolved++;
+        } else {
+          clusterStats.costUnresolved++;
+          if (costResult.referenceId) {
+            clusterStats.unresolvedIds.add(costResult.referenceId);
+          }
+        }
+      }
+      row.ContractCost = costResult.value ?? 0;
+
+      // Validate required fields
+      if (!row.StartDate || !row.ProjectId || !row.ProjectName) {
+        missingValueCount++;
+        logError(`Row ${lineNum}: Missing required values`);
+        continue;
+      }
+
+      // Validate date format and value
+      if (!isValidDate(row.StartDate)) {
+        invalidDateCount++;
+        logError(`Row ${lineNum}: Invalid date '${row.StartDate}'`);
+        continue;
+      }
+
+      // Filter for years 2021-2023
+      const year = parseInt(row.StartDate.split('-')[0]);
+      if (year >= 2021 && year <= 2023) {
+        allRows.push(row);
+      }
+    }
+
+    // Display validation results only if there are errors
+    const totalErrors = invalidDateCount + missingValueCount;
+    if (totalErrors > 0) {
+      console.log(`\nValidation Results:`);
+      console.log(
+        `  - Invalid dates detected: ${invalidDateCount.toLocaleString()}`
+      );
+      console.log(
+        `  - Missing values detected: ${missingValueCount.toLocaleString()}`
+      );
+      console.log(`  - Total errors: ${totalErrors.toLocaleString()}`);
+
+      if (errors.length > 0) {
+        console.log(`\nSample errors (first ${errors.length}):`);
+        errors.forEach((err) => console.log(`  ${err}`));
+      }
+      console.log(''); // Empty line for spacing
+    }
+
+    // Calculate provincial averages for lat/long imputation
+    const provincialAverages = {};
+    allRows.forEach((row) => {
+      const province = row.Province;
+      const lat = parseFloat(row.ProjectLatitude);
+      const long = parseFloat(row.ProjectLongitude);
+
+      if (province && !isNaN(lat) && !isNaN(long)) {
+        if (!provincialAverages[province]) {
+          provincialAverages[province] = {
+            latSum: 0,
+            longSum: 0,
+            count: 0,
+          };
+        }
+        provincialAverages[province].latSum += lat;
+        provincialAverages[province].longSum += long;
+        provincialAverages[province].count++;
+      }
+    });
+
+    // Convert sums to averages
+    for (const province in provincialAverages) {
+      const { latSum, longSum, count } = provincialAverages[province];
+      provincialAverages[province] = {
+        avgLat: latSum / count,
+        avgLong: longSum / count,
+      };
+    }
+
+    // Clean data and compute derived fields
+    let imputedCount = 0;
+    const processedRows = allRows.map((row) => {
+      // Convert financial fields to floats
+      const approvedBudget = parseFloat(row.ApprovedBudgetForContract) || 0;
+      const contractCost = parseFloat(row.ContractCost) || 0;
+
+      // Impute missing lat/long with provincial averages
+      let lat = parseFloat(row.ProjectLatitude);
+      let long = parseFloat(row.ProjectLongitude);
+
+      if ((isNaN(lat) || isNaN(long)) && provincialAverages[row.Province]) {
+        lat = provincialAverages[row.Province].avgLat;
+        long = provincialAverages[row.Province].avgLong;
+        imputedCount++;
+      }
+
+      // Calculate derived fields
+      const costSavings = approvedBudget - contractCost;
+      const delayDays =
+        row.StartDate && row.ActualCompletionDate
+          ? Math.floor(
+              (new Date(row.ActualCompletionDate) - new Date(row.StartDate)) /
+                (1000 * 60 * 60 * 24)
+            )
+          : 0;
+
+      return {
+        ...row,
+        ApprovedBudgetForContract: approvedBudget,
+        ContractCost: contractCost,
+        ProjectLatitude: lat,
+        ProjectLongitude: long,
+        CostSavings: costSavings,
+        CompletionDelayDays: delayDays,
+      };
+    });
+
+    // Log data cleaning summary
+    if (imputedCount > 0) {
+      console.log(
+        `Data cleaning: ${imputedCount.toLocaleString()} rows had missing lat/long imputed with provincial averages`
+      );
+    }
+
+    const totalClusterResolved =
+      clusterStats.budgetResolved + clusterStats.costResolved;
+    const totalClusterUnresolved =
+      clusterStats.budgetUnresolved + clusterStats.costUnresolved;
+    if (totalClusterUnresolved > 0) {
+      console.log(
+        `Clustered budget handling: ${totalClusterResolved.toLocaleString()} references resolved, ${totalClusterUnresolved.toLocaleString()} unresolved`
+      );
+      if (clusterStats.unresolvedIds.size > 0) {
+        console.log(
+          `  Unresolved Contract IDs: ${Array.from(
+            clusterStats.unresolvedIds
+          ).join(', ')}`
+        );
+      }
+    }
+
+    console.log(
+      `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for 2021-2023)\n`
+    );
+
+    return processedRows;
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      console.error(`\nError reading file: ${err.message}`);
+    } else {
+      console.error(`\nError parsing CSV: ${err.message}`);
+    }
+    return null;
+  }
 }
 
 // Calculate median of an array
@@ -297,7 +511,7 @@ async function generateReport1(data) {
   // Write to file
   const outputFile = 'report1_regional_summary.csv';
   try {
-    await fsPromises.writeFile(outputFile, csvContent);
+    await fs.writeFile(outputFile, csvContent);
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 1 to '${outputFile}'. ${err.message}`
@@ -395,7 +609,7 @@ async function generateReport2(data) {
   // Write to file
   const outputFile = 'report2_contractor_ranking.csv';
   try {
-    await fsPromises.writeFile(outputFile, csvContent);
+    await fs.writeFile(outputFile, csvContent);
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 2 to '${outputFile}'. ${err.message}`
@@ -505,7 +719,7 @@ async function generateReport3(data) {
   // Write to file
   const outputFile = 'report3_annual_trends.csv';
   try {
-    await fsPromises.writeFile(outputFile, csvContent);
+    await fs.writeFile(outputFile, csvContent);
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 3 to '${outputFile}'. ${err.message}`
