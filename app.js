@@ -454,7 +454,10 @@ function displayReport2(reportData) {
 
   reportData.forEach((row, index) => {
     const rank = (index + 1).toString().padEnd(4);
-    const contractor = row.Contractor.substring(0, 47).padEnd(47);
+    const contractor = (row.Contractor.length > 47
+      ? row.Contractor.substring(0, 44) + '...'
+      : row.Contractor
+    ).padEnd(47);
     const cost = row.TotalContractCost.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
