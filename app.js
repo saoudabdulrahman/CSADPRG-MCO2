@@ -177,11 +177,11 @@ async function readData(filePath) {
 
         resolve(processedRows);
       })
-      .on('error', (error) => {
-        if (error.code === 'ENOENT') {
-          console.log(`\nError reading file: ${error.message}`);
+      .on('error', (err) => {
+        if (err.code === 'ENOENT') {
+          console.error(`\nError reading file: ${err.message}`);
         } else {
-          console.log(`\nError parsing CSV: ${error.message}`);
+          console.error(`\nError parsing CSV: ${err.message}`);
         }
         resolve(null);
       });
@@ -303,7 +303,9 @@ async function generateReport1(data) {
   try {
     await fsPromises.writeFile(outputFile, csvContent);
   } catch (err) {
-    console.error(err);
+    console.error(
+      `\nError: Failed to save Report 1 to '${outputFile}'. ${err.message}`
+    );
   }
 
   return reportData;
@@ -399,7 +401,9 @@ async function generateReport2(data) {
   try {
     await fsPromises.writeFile(outputFile, csvContent);
   } catch (err) {
-    console.error(err);
+    console.error(
+      `\nError: Failed to save Report 2 to '${outputFile}'. ${err.message}`
+    );
   }
 
   return topContractors;
