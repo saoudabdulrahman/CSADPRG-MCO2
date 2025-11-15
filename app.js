@@ -355,8 +355,8 @@ async function generateReport2(data) {
         reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
       }
 
-      // Flag as "High Risk" if reliability index < 50
-      const riskFlag = reliabilityIndex < 50 ? 'High Risk' : 'Low Risk';
+      const HIGH_RISK_THRESHOLD = 50;
+      const riskFlag = reliabilityIndex < HIGH_RISK_THRESHOLD ? 'High Risk' : 'Low Risk';
 
       return {
         Contractor: group.contractor,
