@@ -35,11 +35,11 @@ This major course output presents the development of a Data Analysis Pipeline th
 ## CHECKLIST
 - [x] REQ-0001
 - [x] REQ-0002
-- [ ] REQ-0003
-- [ ] REQ-0004
-- [ ] REQ-0005
-- [ ] REQ-0006
-- [ ] REQ-0007
+- [x] REQ-0003
+- [x] REQ-0004
+- [x] REQ-0005
+- [x] REQ-0006
+- [x] REQ-0007
 - [ ] REQ-0008
 - [ ] REQ-0009
 - [ ] REQ-0010
