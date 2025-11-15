@@ -350,8 +350,9 @@ async function generateReport2(data) {
 
       // Reliability Index: (1 - (avg delay / 90)) * (total savings / total cost) * 100
       let reliabilityIndex = 0;
+      const BASELINE_DELAY_DAYS = 90;
       if (group.totalContractCost > 0) {
-        const delayFactor = Math.max(0, 1 - avgDelayDays / 90);
+        const delayFactor = Math.max(0, 1 - avgDelayDays / BASELINE_DELAY_DAYS);
         const savingsRatio = Math.max(0, group.totalCostSavings / group.totalContractCost);
         reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
       }
