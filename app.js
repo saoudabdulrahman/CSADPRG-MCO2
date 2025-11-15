@@ -1,5 +1,6 @@
 const readline = require('readline');
 const fs = require('fs');
+const fsPromises = require('fs').promises;
 const csv = require('csv-parser');
 
 const rl = readline.createInterface({
@@ -282,10 +283,10 @@ async function generateReport1(data) {
 
   // Convert to CSV
   const csvHeader =
-    'MainIsland,Region,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore';
+    'Region,MainIsland,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore';
   const csvRows = reportData.map(
     (row) =>
-      `${row.MainIsland},${row.Region},${row.TotalApprovedBudget.toFixed(
+      `${row.Region},${row.MainIsland},${row.TotalApprovedBudget.toFixed(
         2
       )},${row.MedianCostSavings.toFixed(
         2
@@ -311,7 +312,99 @@ async function generateReport1(data) {
 }
 
 // Generate Report 2: Top Contractors Performance Ranking
-async function generateReport2(data) {}
+async function generateReport2(data) {
+  // Group data by Contractor
+  const groupedData = {};
+
+  data.forEach((row) => {
+    const contractor = row.Contractor;
+    if (!contractor) return; // Skip if no contractor
+
+    if (!groupedData[contractor]) {
+      groupedData[contractor] = {
+        contractor,
+        projectCount: 0,
+        totalContractCost: 0,
+        totalCostSavings: 0,
+        delayDays: [],
+      };
+    }
+
+    const contractCost = row.ContractCost || 0;
+    const costSavings = row.CostSavings || 0;
+    const delayDays = row.CompletionDelayDays || 0;
+
+    groupedData[contractor].projectCount++;
+    groupedData[contractor].totalContractCost += contractCost;
+    groupedData[contractor].totalCostSavings += costSavings;
+    groupedData[contractor].delayDays.push(delayDays);
+  });
+
+  // Filter contractors with >= 5 projects and calculate metrics
+  const MIN_PROJECT_COUNT = 5;
+  const reportData = Object.values(groupedData)
+    .filter((group) => group.projectCount >= MIN_PROJECT_COUNT)
+    .map((group) => {
+      const avgDelayDays =
+        group.delayDays.reduce((sum, val) => sum + val, 0) /
+        group.delayDays.length;
+
+      // Reliability Index: (1 - (avg delay / 90)) * (total savings / total cost) * 100
+      let reliabilityIndex = 0;
+      const BASELINE_DELAY_DAYS = 90;
+      if (group.totalContractCost > 0) {
+        const delayFactor = Math.max(0, 1 - avgDelayDays / BASELINE_DELAY_DAYS);
+        const savingsRatio = Math.max(0, group.totalCostSavings / group.totalContractCost);
+        reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
+      }
+
+      const HIGH_RISK_THRESHOLD = 50;
+      const riskFlag = reliabilityIndex < HIGH_RISK_THRESHOLD ? 'High Risk' : 'Low Risk';
+
+      return {
+        Contractor: group.contractor,
+        TotalContractCost: group.totalContractCost,
+        NumProjects: group.projectCount,
+        AvgCompletionDelayDays: avgDelayDays,
+        TotalCostSavings: group.totalCostSavings,
+        ReliabilityIndex: reliabilityIndex,
+        RiskFlag: riskFlag,
+      };
+    });
+
+  // Sort by TotalContractCost descending and take top contractors
+  const TOP_CONTRACTORS_LIMIT = 15;
+  reportData.sort((a, b) => b.TotalContractCost - a.TotalContractCost);
+  const topContractors = reportData.slice(0, TOP_CONTRACTORS_LIMIT);
+
+  // Convert to CSV
+  const csvHeader =
+    'Rank,Contractor,TotalCost,NumProjects,AvgDelay,TotalSavings,ReliabilityIndex,RiskFlag';
+  const csvRows = topContractors.map(
+    (row, index) =>
+      `${index + 1},"${row.Contractor}",${row.TotalContractCost.toFixed(
+        2
+      )},${row.NumProjects},${row.AvgCompletionDelayDays.toFixed(
+        2
+      )},${row.TotalCostSavings.toFixed(2)},${row.ReliabilityIndex.toFixed(
+        2
+      )},"${row.RiskFlag}"`
+  );
+  const csvContent = [csvHeader, ...csvRows].join('\n');
+
+  // Write to file
+  const outputFile = 'report2_contractor_ranking.csv';
+  try {
+    await fsPromises.writeFile(outputFile, csvContent)
+  } catch (err) {
+    console.error(err);
+  }
+
+  return topContractors;
+}
+
+// Generate Report 3: Annual Project Type Cost Overrun Trends
+// async function generateReport3(data) {}
 
 // Display Report 1
 function displayReport1(reportData) {
@@ -348,6 +441,48 @@ function displayReport1(reportData) {
   console.log(`\n(Full table exported to report1_regional_summary.csv)\n`);
 }
 
+// Display Report 2
+function displayReport2(reportData) {
+  console.log('Report 2: Top Contractors Performance Ranking\n');
+  console.log('Top 15 Contractors by Total Contract Cost');
+  console.log('(Filtered: Contractors with >=5 projects, 2021-2023)\n');
+  console.log(
+    '| Rank | Contractor                                      | TotalCost         | NumProjects | AvgDelay | TotalSavings      | ReliabilityIndex | RiskFlag  |'
+  );
+  console.log(
+    '|------|-------------------------------------------------|-------------------|-------------|----------|-------------------|------------------|-----------|'
+  );
+
+  reportData.forEach((row, index) => {
+    const rank = (index + 1).toString().padEnd(4);
+    const contractor = (row.Contractor.length > 47
+      ? row.Contractor.substring(0, 44) + '...'
+      : row.Contractor
+    ).padEnd(47);
+    const cost = row.TotalContractCost.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).padEnd(17);
+    const projects = row.NumProjects.toString().padEnd(11);
+    const delay = row.AvgCompletionDelayDays.toFixed(1).padEnd(8);
+    const savings = row.TotalCostSavings.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).padEnd(17);
+    const reliability = row.ReliabilityIndex.toFixed(2).padEnd(16);
+    const risk = row.RiskFlag.padEnd(9);
+
+    console.log(
+      `| ${rank} | ${contractor} | ${cost} | ${projects} | ${delay} | ${savings} | ${reliability} | ${risk} |`
+    );
+  });
+
+  console.log(`\n(Full table exported to report2_contractor_ranking.csv)\n`);
+}
+
+// Display Report 3
+// function displayReport3(reportData) {}
+
 async function showMenu() {
   let running = true;
   let loadedData = null;
@@ -372,13 +507,13 @@ async function showMenu() {
 
         // Generate all reports
         const report1Data = await generateReport1(loadedData);
-        // const report2Data = await generateReport2(loadedData);
+        const report2Data = await generateReport2(loadedData);
         // const report3Data = await generateReport3(loadedData);
         console.log('Outputs saved to individual files...\n');
 
         // Display all reports
         displayReport1(report1Data);
-        // displayReport2(report2Data);
+        displayReport2(report2Data);
         // displayReport3(report3Data);
 
         running = false;
