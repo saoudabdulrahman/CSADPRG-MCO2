@@ -369,14 +369,15 @@ async function generateReport2(data) {
       };
     });
 
-  // Sort by TotalContractCost descending and take top 15
+  // Sort by TotalContractCost descending and take top contractors
+  const TOP_CONTRACTORS_LIMIT = 15;
   reportData.sort((a, b) => b.TotalContractCost - a.TotalContractCost);
-  const top15 = reportData.slice(0, 15);
+  const topContractors = reportData.slice(0, TOP_CONTRACTORS_LIMIT);
 
   // Convert to CSV
   const csvHeader =
     'Rank,Contractor,TotalCost,NumProjects,AvgDelay,TotalSavings,ReliabilityIndex,RiskFlag';
-  const csvRows = top15.map(
+  const csvRows = topContractors.map(
     (row, index) =>
       `${index + 1},"${row.Contractor}",${row.TotalContractCost.toFixed(
         2
