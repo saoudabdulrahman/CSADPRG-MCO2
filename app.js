@@ -385,7 +385,7 @@ async function generateReport2(data) {
         2
       )},${row.TotalCostSavings.toFixed(2)},${row.ReliabilityIndex.toFixed(
         2
-      )},${row.RiskFlag}`
+      )},"${row.RiskFlag}"`
   );
   const csvContent = [csvHeader, ...csvRows].join('\n');
 
