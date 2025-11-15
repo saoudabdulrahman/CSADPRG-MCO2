@@ -399,7 +399,7 @@ async function generateReport2(data) {
     console.error(err);
   }
 
-  return top15;
+  return topContractors;
 }
 
 // Generate Report 3: Annual Project Type Cost Overrun Trends
