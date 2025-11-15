@@ -1,9 +1,9 @@
-const readline = require('readline');
-const fs = require('fs');
-const fsPromises = require('fs').promises;
-const csv = require('csv-parser');
+import { createInterface } from 'readline';
+import { createReadStream } from 'fs';
+import { promises as fsPromises } from 'fs';
+import csv from 'csv-parser';
 
-const rl = readline.createInterface({
+const rl = createInterface({
   input: process.stdin,
   output: process.stdout,
 });
@@ -49,7 +49,7 @@ async function readData(filePath) {
       if (errors.length < 5) errors.push(msg);
     };
 
-    fs.createReadStream(filePath)
+    createReadStream(filePath)
       .pipe(csv())
       .on('data', (row) => {
         totalRows++;
@@ -352,12 +352,16 @@ async function generateReport2(data) {
       const BASELINE_DELAY_DAYS = 90;
       if (group.totalContractCost > 0) {
         const delayFactor = Math.max(0, 1 - avgDelayDays / BASELINE_DELAY_DAYS);
-        const savingsRatio = Math.max(0, group.totalCostSavings / group.totalContractCost);
+        const savingsRatio = Math.max(
+          0,
+          group.totalCostSavings / group.totalContractCost
+        );
         reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
       }
 
       const HIGH_RISK_THRESHOLD = 50;
-      const riskFlag = reliabilityIndex < HIGH_RISK_THRESHOLD ? 'High Risk' : 'Low Risk';
+      const riskFlag =
+        reliabilityIndex < HIGH_RISK_THRESHOLD ? 'High Risk' : 'Low Risk';
 
       return {
         Contractor: group.contractor,
@@ -393,7 +397,7 @@ async function generateReport2(data) {
   // Write to file
   const outputFile = 'report2_contractor_ranking.csv';
   try {
-    await fsPromises.writeFile(outputFile, csvContent)
+    await fsPromises.writeFile(outputFile, csvContent);
   } catch (err) {
     console.error(err);
   }
@@ -453,9 +457,10 @@ function displayReport2(reportData) {
 
   reportData.forEach((row, index) => {
     const rank = (index + 1).toString().padEnd(4);
-    const contractor = (row.Contractor.length > 47
-      ? row.Contractor.substring(0, 44) + '...'
-      : row.Contractor
+    const contractor = (
+      row.Contractor.length > 47
+        ? row.Contractor.substring(0, 44) + '...'
+        : row.Contractor
     ).padEnd(47);
     const cost = row.TotalContractCost.toLocaleString('en-US', {
       minimumFractionDigits: 2,
