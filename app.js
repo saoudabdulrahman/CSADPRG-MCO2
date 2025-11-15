@@ -340,8 +340,9 @@ async function generateReport2(data) {
   });
 
   // Filter contractors with >= 5 projects and calculate metrics
+  const MIN_PROJECT_COUNT = 5;
   const reportData = Object.values(groupedData)
-    .filter((group) => group.projectCount >= 5)
+    .filter((group) => group.projectCount >= MIN_PROJECT_COUNT)
     .map((group) => {
       const avgDelayDays =
         group.delayDays.reduce((sum, val) => sum + val, 0) /
