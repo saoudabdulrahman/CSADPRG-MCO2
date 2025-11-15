@@ -75,23 +75,34 @@ function buildContractValueMap(records) {
     const contractCost = toNumeric(row.ContractCost);
 
     if (!lookup.has(contractId)) {
-      lookup.set(contractId, { budget: null, cost: null });
+      lookup.set(contractId, {
+        budgetMax: null,
+        budgetSum: 0,
+        budgetCount: 0,
+        costMax: null,
+        costSum: 0,
+        costCount: 0,
+      });
     }
 
     const existing = lookup.get(contractId);
 
     if (approvedBudget !== null) {
-      existing.budget =
-        existing.budget === null
+      existing.budgetMax =
+        existing.budgetMax === null
           ? approvedBudget
-          : Math.max(existing.budget, approvedBudget);
+          : Math.max(existing.budgetMax, approvedBudget);
+      existing.budgetSum += approvedBudget;
+      existing.budgetCount += 1;
     }
 
     if (contractCost !== null) {
-      existing.cost =
-        existing.cost === null
+      existing.costMax =
+        existing.costMax === null
           ? contractCost
-          : Math.max(existing.cost, contractCost);
+          : Math.max(existing.costMax, contractCost);
+      existing.costSum += contractCost;
+      existing.costCount += 1;
     }
 
     const budgetClusterMatch =
@@ -141,9 +152,22 @@ function resolveFinancialValue(
   const resolveFromLookup = (id) => {
     if (!id) return null;
     if (!contractLookup.has(id)) return null;
-    const refValue = contractLookup.get(id)[field];
-    if (refValue === null || refValue === undefined) return null;
-    return { refValue, referenceId: id };
+    const entry = contractLookup.get(id);
+    if (!entry) return null;
+    if (field === 'budget') {
+      // Prefer a provided top-level/big budget; otherwise fall back to aggregated cluster sum
+      const refValue =
+        entry.budgetMax !== null ? entry.budgetMax : entry.budgetSum || null;
+      if (refValue === null) return null;
+      return { refValue, referenceId: id };
+    }
+    if (field === 'cost') {
+      const refValue =
+        entry.costMax !== null ? entry.costMax : entry.costSum || null;
+      if (refValue === null) return null;
+      return { refValue, referenceId: id };
+    }
+    return null;
   };
 
   const direct = resolveFromLookup(lookupId);
@@ -324,9 +348,9 @@ async function readData(filePath) {
     // Clean data and compute derived fields
     let imputedCount = 0;
     const processedRows = allRows.map((row) => {
-      // Convert financial fields to floats
-      const approvedBudget = parseFloat(row.ApprovedBudgetForContract) || 0;
-      const contractCost = parseFloat(row.ContractCost) || 0;
+      // Convert financial fields to numbers (we previously normalized)
+      const approvedBudget = toNumeric(row.ApprovedBudgetForContract) || 0;
+      const contractCost = toNumeric(row.ContractCost) || 0;
 
       // Impute missing lat/long with provincial averages
       let lat = parseFloat(row.ProjectLatitude);
@@ -341,7 +365,7 @@ async function readData(filePath) {
       // Calculate derived fields
       const costSavings = approvedBudget - contractCost;
       const delayDays =
-        row.StartDate && row.ActualCompletionDate
+        isValidDate(row.StartDate) && isValidDate(row.ActualCompletionDate)
           ? Math.floor(
               (new Date(row.ActualCompletionDate) - new Date(row.StartDate)) /
                 (1000 * 60 * 60 * 24)
