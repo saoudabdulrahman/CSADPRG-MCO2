@@ -1,20 +1,16 @@
-import { createInterface } from 'readline';
-import { createReadStream } from 'fs';
-import { promises as fsPromises } from 'fs';
+/********************
+Last names: Abdulrahman, Bilanes, Cruz, Nicolas
+Language: JavaScript
+Paradigm(s): Procedural, Asynchronous, Functional
+********************/
+
+import * as readline from 'node:readline/promises';
+import { stdin as input, stdout as output } from 'node:process';
+import * as fsPromises from 'node:fs/promises';
+import * as fs from 'node:fs';
 import csv from 'csv-parser';
 
-const rl = createInterface({
-  input: process.stdin,
-  output: process.stdout,
-});
-
-// Helper function to prompt user for input
-// Returns a Promise that resolves with the user's answer
-const askQuestion = (query) => {
-  return new Promise((resolve) => {
-    rl.question(query, (answer) => resolve(answer));
-  });
-};
+const rl = readline.createInterface({ input, output });
 
 // Helper function to validate and parse date
 function isValidDate(dateStr) {
@@ -49,7 +45,7 @@ async function readData(filePath) {
       if (errors.length < 5) errors.push(msg);
     };
 
-    createReadStream(filePath)
+    fs.createReadStream(filePath)
       .pipe(csv())
       .on('data', (row) => {
         totalRows++;
@@ -410,7 +406,114 @@ async function generateReport2(data) {
 }
 
 // Generate Report 3: Annual Project Type Cost Overrun Trends
-// async function generateReport3(data) {}
+async function generateReport3(data) {
+  const groupedData = {};
+
+  // Group data by FundingYear and TypeOfWork
+  data.forEach((row) => {
+    const fundingYear = row.FundingYear;
+    const typeOfWork = row.TypeOfWork;
+
+    // Skip if missing required fields
+    if (!fundingYear || !typeOfWork) return;
+
+    // Create a composite key: "Year|TypeOfWork"
+    const key = `${fundingYear}|${typeOfWork}`;
+
+    // Initialize group if it doesn't exist
+    if (!groupedData[key]) {
+      groupedData[key] = {
+        fundingYear,
+        typeOfWork,
+        totalProjects: 0,
+        costSavings: [], // Array to store all cost savings for averaging
+      };
+    }
+
+    // Add project data to the group
+    const costSavings = row.CostSavings || 0;
+    groupedData[key].totalProjects++;
+    groupedData[key].costSavings.push(costSavings);
+  });
+
+  // Calculate metrics for each group
+  const reportData = Object.values(groupedData).map((group) => {
+    const totalProjects = group.totalProjects;
+
+    // Calculate average cost savings
+    const avgCostSavings =
+      group.costSavings.reduce((sum, val) => sum + val, 0) / totalProjects;
+
+    // Calculate overrun rate (% of projects with negative savings)
+    const projectsWithOverrun = group.costSavings.filter(
+      (savings) => savings < 0
+    ).length;
+    const overrunRate = (projectsWithOverrun / totalProjects) * 100;
+
+    return {
+      FundingYear: group.fundingYear,
+      TypeOfWork: group.typeOfWork,
+      TotalProjects: totalProjects,
+      AvgCostSavings: avgCostSavings,
+      OverrunRate: overrunRate,
+      YoYChange: 0, // Will be calculated in next step
+    };
+  });
+
+  // Sort by FundingYear and TypeOfWork
+  reportData.sort((a, b) => {
+    if (a.FundingYear !== b.FundingYear) {
+      return parseInt(a.FundingYear) - parseInt(b.FundingYear);
+    }
+    return a.TypeOfWork.localeCompare(b.TypeOfWork);
+  });
+
+  // Calculate year-over-year changes (compared to 2021 baseline)
+  // First, create a map of 2021 baseline values by TypeOfWork
+  const baseline2021 = {};
+  reportData.forEach((row) => {
+    if (row.FundingYear === '2021') {
+      baseline2021[row.TypeOfWork] = row.AvgCostSavings;
+    }
+  });
+
+  // Now calculate YoY change for each row
+  reportData.forEach((row) => {
+    const baselineValue = baseline2021[row.TypeOfWork];
+
+    if (row.FundingYear === '2021') {
+      // 2021 is the baseline, so change is 0%
+      row.YoYChange = 0;
+    } else if (baselineValue !== undefined && baselineValue !== 0) {
+      // Calculate % change from baseline
+      row.YoYChange =
+        ((row.AvgCostSavings - baselineValue) / Math.abs(baselineValue)) * 100;
+    } else {
+      // No baseline available or baseline is zero
+      row.YoYChange = null;
+    }
+  });
+
+  // Format and export to CSV
+  const csvHeader =
+    'FundingYear,TypeOfWork,TotalProjects,AvgCostSavings,OverrunRate,YoYChangeFromBaseline';
+  const csvRows = reportData.map((row) => {
+    const yoyChange = row.YoYChange !== null ? row.YoYChange.toFixed(2) : 'N/A';
+    return `${row.FundingYear},"${row.TypeOfWork}",${row.TotalProjects},${row.AvgCostSavings.toFixed(2)},${row.OverrunRate.toFixed(2)},${yoyChange}`;
+  });
+  const csvContent = [csvHeader, ...csvRows].join('\n');
+  // Write to file
+  const outputFile = 'report3_annual_trends.csv';
+  try {
+    await fsPromises.writeFile(outputFile, csvContent);
+  } catch (err) {
+    console.error(
+      `\nError: Failed to save Report 3 to '${outputFile}'. ${err.message}`
+    );
+  }
+
+  return reportData;
+}
 
 // Display Report 1
 function displayReport1(reportData) {
@@ -427,11 +530,11 @@ function displayReport1(reportData) {
   reportData.forEach((row) => {
     const region = row.Region.padEnd(32);
     const island = row.MainIsland.padEnd(10);
-    const budget = row.TotalApprovedBudget.toLocaleString('en-US', {
+    const budget = row.TotalApprovedBudget.toLocaleString({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
-    const savings = row.MedianCostSavings.toLocaleString('en-US', {
+    const savings = row.MedianCostSavings.toLocaleString({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(13);
@@ -450,8 +553,8 @@ function displayReport1(reportData) {
 // Display Report 2
 function displayReport2(reportData) {
   console.log('Report 2: Top Contractors Performance Ranking\n');
-  console.log('Top 15 Contractors by Total Contract Cost');
-  console.log('(Filtered: Contractors with >=5 projects, 2021-2023)\n');
+  console.log('Top Contractors Performance Ranking');
+  console.log('(Top 15 by TotalCost, >=5 Projects)\n');
   console.log(
     '| Rank | Contractor                                      | TotalCost         | NumProjects | AvgDelay | TotalSavings      | ReliabilityIndex | RiskFlag  |'
   );
@@ -466,13 +569,13 @@ function displayReport2(reportData) {
         ? row.Contractor.substring(0, 44) + '...'
         : row.Contractor
     ).padEnd(47);
-    const cost = row.TotalContractCost.toLocaleString('en-US', {
+    const cost = row.TotalContractCost.toLocaleString({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
     const projects = row.NumProjects.toString().padEnd(11);
     const delay = row.AvgCompletionDelayDays.toFixed(1).padEnd(8);
-    const savings = row.TotalCostSavings.toLocaleString('en-US', {
+    const savings = row.TotalCostSavings.toLocaleString({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
@@ -488,49 +591,87 @@ function displayReport2(reportData) {
 }
 
 // Display Report 3
-// function displayReport3(reportData) {}
+function displayReport3(reportData) {
+  console.log('Report 3: Annual Project Type Cost Overrun Trends\n');
+  console.log('Annual Project Type Cost Overrun Trends');
+  console.log('(Grouped by FundingYear and TypeOfWork)\n');
+  console.log(
+    '| FundingYear | TypeOfWork                                    | TotalProjects | AvgSavings     | OverrunRate | YoYChange |'
+  );
+  console.log(
+    '|-------------|-----------------------------------------------|---------------|----------------|-------------|-----------|'
+  );
+
+  reportData.forEach((row) => {
+    const year = row.FundingYear.padEnd(11);
+    const typeOfWork = (
+      row.TypeOfWork.length > 45
+        ? row.TypeOfWork.substring(0, 42) + '...'
+        : row.TypeOfWork
+    ).padEnd(45);
+    const projects = row.TotalProjects.toString().padEnd(13);
+    const avgSavings = row.AvgCostSavings.toLocaleString({
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).padEnd(14);
+    const overrunRate = row.OverrunRate.toFixed(2).padEnd(11);
+    const yoyChange =
+      row.YoYChange !== null
+        ? row.YoYChange.toFixed(2).padEnd(9)
+        : 'N/A'.padEnd(9);
+
+    console.log(
+      `| ${year} | ${typeOfWork} | ${projects} | ${avgSavings} | ${overrunRate} | ${yoyChange} |`
+    );
+  });
+
+  console.log(`\n(Full table exported to report3_annual_trends.csv)\n`);
+}
 
 async function showMenu() {
-  let running = true;
   let loadedData = null;
 
-  while (running) {
+  while (true) {
     console.log('Select Language Implementation:');
     console.log('[1] Load the file');
     console.log('[2] Generate Reports\n');
 
-    const choice = await askQuestion('Enter Choice: ');
+    const choice = await rl.question('Enter Choice: ');
 
-    if (choice === '1') {
-      loadedData = await readData('dpwh_flood_control_projects.csv');
-      if (!loadedData) {
-        running = false;
-      }
-    } else if (choice === '2') {
-      if (!loadedData) {
-        console.log('Error: Please load the file first (option 1)\n');
-      } else {
-        console.log('\nGenerating Reports...');
+    switch (choice.trim()) {
+      case '1':
+        loadedData = await readData('dpwh_flood_control_projects.csv');
+        if (!loadedData) {
+          return;
+        }
+        break;
 
-        // Generate all reports
-        const report1Data = await generateReport1(loadedData);
-        const report2Data = await generateReport2(loadedData);
-        // const report3Data = await generateReport3(loadedData);
-        console.log('Outputs saved to individual files...\n');
+      case '2':
+        if (!loadedData) {
+          console.log('Error: Please load the file first (option 1)\n');
+        } else {
+          console.log('\nGenerating Reports...');
+          // Generate all reports
+          const report1Data = await generateReport1(loadedData);
+          const report2Data = await generateReport2(loadedData);
+          const report3Data = await generateReport3(loadedData);
+          console.log('Outputs saved to individual files...\n');
 
-        // Display all reports
-        displayReport1(report1Data);
-        displayReport2(report2Data);
-        // displayReport3(report3Data);
+          // Display all reports
+          displayReport1(report1Data);
+          displayReport2(report2Data);
+          displayReport3(report3Data);
 
-        running = false;
-      }
-    } else {
-      console.log('Invalid choice. Please try again.\n');
+          rl.close();
+          return;
+        }
+        break;
+
+      default:
+        console.log('Invalid choice. Please try again.\n');
+        break;
     }
   }
-
-  rl.close();
 }
 
 showMenu();

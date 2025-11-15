@@ -143,4 +143,5 @@ vite.config.ts.timestamp-*
 /MCO2 Flood Control.pdf
 /report1_regional_summary.csv
 /report2_contractor_ranking.csv
+/report3_annual_trends.csv
 /eslint.config.mjs
