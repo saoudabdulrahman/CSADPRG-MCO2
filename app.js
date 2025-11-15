@@ -392,13 +392,11 @@ async function generateReport2(data) {
 
   // Write to file
   const outputFile = 'report2_contractor_ranking.csv';
-  fs.writeFile(outputFile, csvContent, 'utf-8', (err) => {
-    if (err) {
-      console.error(err);
-    } else {
-      // file written successfully
-    }
-  });
+  try {
+    await fsPromises.writeFile(outputFile, csvContent)
+  } catch (err) {
+    console.error(err);
+  }
 
   return top15;
 }
