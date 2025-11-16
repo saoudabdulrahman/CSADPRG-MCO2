@@ -19,7 +19,7 @@ const TOP_CONTRACTORS_LIMIT = 15;
 const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
 
-// Helper function to normalize IDs
+// Normalizes contract IDs to uppercase for case-insensitive matching.
 function normalizeId(id) {
   return id ? String(id).trim().toUpperCase() : null;
 }
@@ -66,7 +66,6 @@ function toNumeric(value) {
     if (parenthesized) {
       normalized = '-' + parenthesized[1];
     }
-    normalized = normalized.replace(/,/g, ''); // remove separators
     if (normalized === '') return null;
     const parsed = Number(normalized);
     return Number.isFinite(parsed) ? parsed : null;
@@ -172,7 +171,7 @@ function resolveFinancialValue(
       : null;
   // Determine which ID to look up: clustered reference ID or current contract ID
   const lookupId =
-    (clusterMatch && clusterMatch[1]?.trim()) ||
+    (clusterMatch && normalizeId(clusterMatch[1])) ||
     normalizeId(contractId) ||
     null;
 
@@ -181,7 +180,6 @@ function resolveFinancialValue(
     if (!id) return null;
     if (!contractLookup.has(id)) return null;
     const entry = contractLookup.get(id);
-    if (!entry) return null;
     if (field === 'budget') {
       // Prefer max budget value; fallback to sum of clustered budgets
       const refValue =
@@ -389,8 +387,8 @@ async function readData(filePath) {
     let imputedCount = 0;
     const processedRows = allRows.map((row) => {
       // Convert financial fields to numbers (we previously normalized)
-      const approvedBudget = toNumeric(row.ApprovedBudgetForContract) || 0;
-      const contractCost = toNumeric(row.ContractCost) || 0;
+      const approvedBudget = row.ApprovedBudgetForContract || 0;
+      const contractCost = row.ContractCost || 0;
 
       // Impute missing lat/long with provincial averages
       let lat = parseFloat(row.ProjectLatitude);
@@ -630,7 +628,7 @@ async function generateReport2(data) {
         group.delayDays.reduce((sum, val) => sum + val, 0) /
         group.delayDays.length;
 
-      // Reliability Index: (1 - (avg delay / 90)) * (total savings / total cost) * 100
+      // Reliability Index: (1 - (avg delay / BASELINE_DELAY_DAYS)) * (total savings / total cost) * 100
       let reliabilityIndex = 0;
       if (group.totalContractCost > 0) {
         const delayFactor = Math.max(0, 1 - avgDelayDays / BASELINE_DELAY_DAYS);
