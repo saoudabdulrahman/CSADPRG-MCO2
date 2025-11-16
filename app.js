@@ -461,8 +461,10 @@ async function readData(filePath) {
   } catch (err) {
     if (err.code === 'ENOENT') {
       console.error(`\nError reading file: ${err.message}`);
+      process.exit(1);
     } else {
       console.error(`\nError parsing CSV: ${err.message}`);
+      process.exit;
     }
     return null;
   }
@@ -586,6 +588,7 @@ async function generateReport1(data) {
     console.error(
       `\nError: Failed to save Report 1 to '${outputFile}'. ${err.message}`
     );
+    process.exit(1);
   }
 
   return reportData;
@@ -680,6 +683,7 @@ async function generateReport2(data) {
     console.error(
       `\nError: Failed to save Report 2 to '${outputFile}'. ${err.message}`
     );
+    process.exit(1);
   }
 
   return topContractors;
@@ -790,6 +794,7 @@ async function generateReport3(data) {
     console.error(
       `\nError: Failed to save Report 3 to '${outputFile}'. ${err.message}`
     );
+    process.exit(1);
   }
 
   return reportData;
@@ -922,7 +927,8 @@ async function showMenu() {
       case '1':
         loadedData = await readData(CSV_FILE);
         if (!loadedData) {
-          return;
+          rl.close();
+          process.exit(1);
         }
         break;
 
