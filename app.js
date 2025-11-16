@@ -295,7 +295,7 @@ function resolveFinancialValue(
     clustered: Boolean(clusterMatch),
     resolved: false,
     referenceId: lookupId,
-    referenceType: 'cluster',
+    referenceType: clusterMatch ? 'cluster' : 'direct',
   };
 }
 
@@ -347,7 +347,6 @@ async function readData(filePath) {
         contractValueLookup,
         clusterAliasMap,
         'budget',
-        row.ProjectId,
         projectValueLookup
       );
       if (budgetResult.referenceType === 'myca') {
@@ -374,7 +373,6 @@ async function readData(filePath) {
         contractValueLookup,
         clusterAliasMap,
         'cost',
-        row.ProjectId,
         projectValueLookup
       );
       if (costResult.referenceType === 'myca') {
