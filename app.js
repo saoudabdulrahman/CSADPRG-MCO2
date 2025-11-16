@@ -367,8 +367,8 @@ async function readData(filePath) {
     let imputedCount = 0;
     const processedRows = allRows.map((row) => {
       // Convert financial fields to numbers (we previously normalized)
-      const approvedBudget = toNumeric(row.ApprovedBudgetForContract) || 0;
-      const contractCost = toNumeric(row.ContractCost) || 0;
+      const approvedBudget = row.ApprovedBudgetForContract || 0;
+      const contractCost = row.ContractCost || 0;
 
       // Impute missing lat/long with provincial averages
       let lat = parseFloat(row.ProjectLatitude);
