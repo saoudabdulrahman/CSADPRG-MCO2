@@ -19,6 +19,7 @@ const TOP_CONTRACTORS_LIMIT = 15;
 const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
 
+// Helper function to normalize IDs
 function normalizeId(id) {
   return id ? String(id).trim().toUpperCase() : null;
 }
@@ -35,6 +36,7 @@ function isValidDate(dateStr) {
   );
 }
 
+// Register alias mapping for clustered contracts
 function registerAlias(aliasMap, aliasId, contractId) {
   const normalizedAlias = normalizeId(aliasId);
   const normalizedContractId = normalizeId(contractId);
@@ -49,6 +51,7 @@ function registerAlias(aliasMap, aliasId, contractId) {
   aliasMap.get(normalizedAlias).add(normalizedContractId);
 }
 
+// Convert value to number, handling currency symbols, commas, and parentheses notation for negatives
 function toNumeric(value) {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number') {
@@ -71,32 +74,37 @@ function toNumeric(value) {
   return null;
 }
 
+// Build lookup maps for contract financial values and cluster aliases
 function buildContractValueMap(records) {
-  const lookup = new Map();
-  const aliasMap = new Map();
+  const lookup = new Map(); // Maps contractId → aggregated budget/cost data
+  const aliasMap = new Map(); // Maps alias IDs → Set of actual contract IDs
 
   records.forEach((row) => {
+    // Normalize contract ID for consistent lookups
     const contractId = normalizeId(row.ContractId);
     if (!contractId) {
       return;
     }
 
+    // Parse financial values
     const approvedBudget = toNumeric(row.ApprovedBudgetForContract);
     const contractCost = toNumeric(row.ContractCost);
 
+    // Initialize lookup entry if this is first occurrence of this contract
     if (!lookup.has(contractId)) {
       lookup.set(contractId, {
-        budgetMax: null,
-        budgetSum: 0,
-        budgetCount: 0,
-        costMax: null,
-        costSum: 0,
-        costCount: 0,
+        budgetMax: null, // Largest budget value seen
+        budgetSum: 0, // Sum of all budget values (for clustered contracts)
+        budgetCount: 0, // Count of budget entries
+        costMax: null, // Largest cost value seen
+        costSum: 0, // Sum of all cost values (for clustered contracts)
+        costCount: 0, // Count of cost entries
       });
     }
 
     const existing = lookup.get(contractId);
 
+    // Update budget aggregations
     if (approvedBudget !== null) {
       existing.budgetMax =
         existing.budgetMax === null
@@ -106,6 +114,7 @@ function buildContractValueMap(records) {
       existing.budgetCount += 1;
     }
 
+    // Update cost aggregations
     if (contractCost !== null) {
       existing.costMax =
         existing.costMax === null
@@ -115,6 +124,7 @@ function buildContractValueMap(records) {
       existing.costCount += 1;
     }
 
+    // Check if budget field references a clustered contract
     const budgetClusterMatch =
       typeof row.ApprovedBudgetForContract === 'string'
         ? row.ApprovedBudgetForContract.match(CLUSTERED_CONTRACT_REGEX)
@@ -123,6 +133,7 @@ function buildContractValueMap(records) {
       registerAlias(aliasMap, budgetClusterMatch[1], contractId);
     }
 
+    // Check if cost field references a clustered contract
     const costClusterMatch =
       typeof row.ContractCost === 'string'
         ? row.ContractCost.match(CLUSTERED_CONTRACT_REGEX)
@@ -135,6 +146,7 @@ function buildContractValueMap(records) {
   return { contractLookup: lookup, aliasMap };
 }
 
+// Resolve a financial value (budget or cost) from raw data, handling clustered contract references
 function resolveFinancialValue(
   rawValue,
   contractId,
@@ -142,6 +154,7 @@ function resolveFinancialValue(
   aliasLookup,
   field
 ) {
+  // Try to parse as direct numeric value first
   const numeric = toNumeric(rawValue);
   if (numeric !== null) {
     return {
@@ -152,22 +165,25 @@ function resolveFinancialValue(
     };
   }
 
+  // Check if value is a cluster reference (e.g., "Clustered with Contract ID ABC123")
   const clusterMatch =
     typeof rawValue === 'string'
       ? rawValue.match(CLUSTERED_CONTRACT_REGEX)
       : null;
+  // Determine which ID to look up: clustered reference ID or current contract ID
   const lookupId =
     (clusterMatch && clusterMatch[1]?.trim()) ||
     normalizeId(contractId) ||
     null;
 
+  // Helper to resolve value from contract lookup map
   const resolveFromLookup = (id) => {
     if (!id) return null;
     if (!contractLookup.has(id)) return null;
     const entry = contractLookup.get(id);
     if (!entry) return null;
     if (field === 'budget') {
-      // Prefer a provided top-level/big budget; otherwise fall back to aggregated cluster sum
+      // Prefer max budget value; fallback to sum of clustered budgets
       const refValue =
         entry.budgetMax !== null
           ? entry.budgetMax
@@ -178,6 +194,7 @@ function resolveFinancialValue(
       return { refValue, referenceId: id };
     }
     if (field === 'cost') {
+      // Prefer max cost value; fallback to sum of clustered costs
       const refValue =
         entry.costMax !== null
           ? entry.costMax
@@ -190,6 +207,7 @@ function resolveFinancialValue(
     return null;
   };
 
+  // Try direct lookup first
   const direct = resolveFromLookup(lookupId);
   if (direct) {
     return {
@@ -200,6 +218,7 @@ function resolveFinancialValue(
     };
   }
 
+  // If direct lookup failed, try alias mappings (for clustered contracts)
   if (lookupId && aliasLookup.has(lookupId)) {
     for (const aliasId of aliasLookup.get(lookupId)) {
       const aliased = resolveFromLookup(aliasId);
@@ -214,6 +233,7 @@ function resolveFinancialValue(
     }
   }
 
+  // Unable to resolve - return null with metadata
   return {
     value: null,
     clustered: Boolean(clusterMatch),
@@ -912,8 +932,8 @@ async function showMenu() {
         if (!loadedData) {
           console.log('Error: Please load the file first (option 1)\n');
         } else {
-          console.log('\nGenerating Reports...');
           // Generate all reports
+          console.log('\nGenerating Reports...');
           const report1Data = await generateReport1(loadedData);
           const report2Data = await generateReport2(loadedData);
           const report3Data = await generateReport3(loadedData);
