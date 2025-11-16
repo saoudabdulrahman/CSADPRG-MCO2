@@ -157,7 +157,7 @@ function resolveFinancialValue(
       ? rawValue.match(CLUSTERED_CONTRACT_REGEX)
       : null;
   const lookupId =
-    (clusterMatch && clusterMatch[1]?.trim()) ||
+    (clusterMatch && normalizeId(clusterMatch[1])) ||
     normalizeId(contractId) ||
     null;
 
