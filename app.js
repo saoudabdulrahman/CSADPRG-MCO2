@@ -19,6 +19,7 @@ const TOP_CONTRACTORS_LIMIT = 15;
 const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
 
+// Normalizes contract IDs to uppercase for case-insensitive matching.
 function normalizeId(id) {
   return id ? String(id).trim().toUpperCase() : null;
 }
