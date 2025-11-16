@@ -466,7 +466,6 @@ async function readData(filePath) {
       console.error(`\nError parsing CSV: ${err.message}`);
       process.exit(1);
     }
-    return null;
   }
 }
 
