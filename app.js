@@ -11,17 +11,21 @@ import { parse } from 'csv-parse/sync';
 
 const rl = readline.createInterface({ input, output });
 
+const CSV_FILE = 'dpwh_flood_control_projects.csv';
+const MIN_PROJECT_COUNT = 5;
+const BASELINE_DELAY_DAYS = 90;
+const HIGH_RISK_THRESHOLD = 50;
+const TOP_CONTRACTORS_LIMIT = 15;
+const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
+
+function normalizeId(id) {
+  return id ? String(id).trim().toUpperCase() : null;
+}
+
 // Helper function to validate and parse date
 function isValidDate(dateStr) {
-  // This regex matches:
-  // ^      - Start of the string
-  // \d{4}  - Exactly four digits (YYYY)
-  // -      - A literal hyphen
-  // \d{2}  - Exactly two digits (MM)
-  // -      - A literal hyphen
-  // \d{2}  - Exactly two digits (DD)
-  // $      - End of the string
-  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  if (!dateStr || !DATE_FORMAT_REGEX.test(dateStr)) return false;
   const [year, month, day] = dateStr.split('-').map(Number);
   const date = new Date(year, month - 1, day);
   return (
@@ -31,11 +35,9 @@ function isValidDate(dateStr) {
   );
 }
 
-const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([A-Za-z0-9]+)/i;
-
 function registerAlias(aliasMap, aliasId, contractId) {
-  const normalizedAlias = aliasId?.trim();
-  const normalizedContractId = contractId?.trim();
+  const normalizedAlias = normalizeId(aliasId);
+  const normalizedContractId = normalizeId(contractId);
   if (!normalizedAlias || !normalizedContractId) {
     return;
   }
@@ -53,7 +55,15 @@ function toNumeric(value) {
     return Number.isFinite(value) ? value : null;
   }
   if (typeof value === 'string') {
-    const normalized = value.replace(/,/g, '').trim();
+    // Remove currency symbols, commas, and whitespace.
+    let normalized = value.replace(/\s+/g, '');
+    normalized = normalized.replace(/[^\d\-().]/g, ''); // keep digits, minus, parentheses, dot
+    // Handle parentheses negative notation: (100) → -100
+    const parenthesized = normalized.match(/^\((.*)\)$/);
+    if (parenthesized) {
+      normalized = '-' + parenthesized[1];
+    }
+    normalized = normalized.replace(/,/g, ''); // remove separators
     if (normalized === '') return null;
     const parsed = Number(normalized);
     return Number.isFinite(parsed) ? parsed : null;
@@ -66,7 +76,7 @@ function buildContractValueMap(records) {
   const aliasMap = new Map();
 
   records.forEach((row) => {
-    const contractId = row.ContractId?.trim();
+    const contractId = normalizeId(row.ContractId);
     if (!contractId) {
       return;
     }
@@ -147,7 +157,9 @@ function resolveFinancialValue(
       ? rawValue.match(CLUSTERED_CONTRACT_REGEX)
       : null;
   const lookupId =
-    (clusterMatch && clusterMatch[1]?.trim()) || contractId?.trim() || null;
+    (clusterMatch && clusterMatch[1]?.trim()) ||
+    normalizeId(contractId) ||
+    null;
 
   const resolveFromLookup = (id) => {
     if (!id) return null;
@@ -157,13 +169,21 @@ function resolveFinancialValue(
     if (field === 'budget') {
       // Prefer a provided top-level/big budget; otherwise fall back to aggregated cluster sum
       const refValue =
-        entry.budgetMax !== null ? entry.budgetMax : entry.budgetSum || null;
+        entry.budgetMax !== null
+          ? entry.budgetMax
+          : entry.budgetCount > 0
+            ? entry.budgetSum
+            : null;
       if (refValue === null) return null;
       return { refValue, referenceId: id };
     }
     if (field === 'cost') {
       const refValue =
-        entry.costMax !== null ? entry.costMax : entry.costSum || null;
+        entry.costMax !== null
+          ? entry.costMax
+          : entry.costCount > 0
+            ? entry.costSum
+            : null;
       if (refValue === null) return null;
       return { refValue, referenceId: id };
     }
@@ -362,12 +382,20 @@ async function readData(filePath) {
         imputedCount++;
       }
 
+      // Set to null if still NaN after imputation attempt
+      lat = Number.isFinite(lat) ? lat : null;
+      long = Number.isFinite(long) ? long : null;
+
       // Calculate derived fields
       const costSavings = approvedBudget - contractCost;
+      // Use StartDate as fallback if ActualCompletionDate is missing
+      const completionDate = isValidDate(row.ActualCompletionDate)
+        ? row.ActualCompletionDate
+        : row.StartDate;
       const delayDays =
-        isValidDate(row.StartDate) && isValidDate(row.ActualCompletionDate)
+        isValidDate(row.StartDate) && isValidDate(completionDate)
           ? Math.floor(
-              (new Date(row.ActualCompletionDate) - new Date(row.StartDate)) /
+              (new Date(completionDate) - new Date(row.StartDate)) /
                 (1000 * 60 * 60 * 24)
             )
           : 0;
@@ -575,7 +603,6 @@ async function generateReport2(data) {
   });
 
   // Filter contractors with >= 5 projects and calculate metrics
-  const MIN_PROJECT_COUNT = 5;
   const reportData = Object.values(groupedData)
     .filter((group) => group.projectCount >= MIN_PROJECT_COUNT)
     .map((group) => {
@@ -585,7 +612,6 @@ async function generateReport2(data) {
 
       // Reliability Index: (1 - (avg delay / 90)) * (total savings / total cost) * 100
       let reliabilityIndex = 0;
-      const BASELINE_DELAY_DAYS = 90;
       if (group.totalContractCost > 0) {
         const delayFactor = Math.max(0, 1 - avgDelayDays / BASELINE_DELAY_DAYS);
         const savingsRatio = Math.max(
@@ -595,7 +621,6 @@ async function generateReport2(data) {
         reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
       }
 
-      const HIGH_RISK_THRESHOLD = 50;
       const riskFlag =
         reliabilityIndex < HIGH_RISK_THRESHOLD ? 'High Risk' : 'Low Risk';
 
@@ -611,7 +636,6 @@ async function generateReport2(data) {
     });
 
   // Sort by TotalContractCost descending and take top contractors
-  const TOP_CONTRACTORS_LIMIT = 15;
   reportData.sort((a, b) => b.TotalContractCost - a.TotalContractCost);
   const topContractors = reportData.slice(0, TOP_CONTRACTORS_LIMIT);
 
@@ -878,7 +902,7 @@ async function showMenu() {
 
     switch (choice.trim()) {
       case '1':
-        loadedData = await readData('dpwh_flood_control_projects.csv');
+        loadedData = await readData(CSV_FILE);
         if (!loadedData) {
           return;
         }
