@@ -487,7 +487,7 @@ async function generateReport3(data) {
     } else if (baselineValue !== undefined && baselineValue !== 0) {
       // Calculate % change from baseline
       row.YoYChange =
-        ((row.AvgCostSavings - baselineValue) / Math.abs(baselineValue)) * 100;
+        ((row.AvgCostSavings - baselineValue) / baselineValue) * 100;
     } else {
       // No baseline available or baseline is zero
       row.YoYChange = null;
