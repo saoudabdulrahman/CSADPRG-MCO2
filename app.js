@@ -63,7 +63,6 @@ function toNumeric(value) {
     if (parenthesized) {
       normalized = '-' + parenthesized[1];
     }
-    normalized = normalized.replace(/,/g, ''); // remove separators
     if (normalized === '') return null;
     const parsed = Number(normalized);
     return Number.isFinite(parsed) ? parsed : null;
