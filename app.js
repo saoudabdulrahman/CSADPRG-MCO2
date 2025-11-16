@@ -165,7 +165,6 @@ function resolveFinancialValue(
     if (!id) return null;
     if (!contractLookup.has(id)) return null;
     const entry = contractLookup.get(id);
-    if (!entry) return null;
     if (field === 'budget') {
       // Prefer a provided top-level/big budget; otherwise fall back to aggregated cluster sum
       const refValue =
