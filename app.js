@@ -18,6 +18,7 @@ const HIGH_RISK_THRESHOLD = 50;
 const TOP_CONTRACTORS_LIMIT = 15;
 const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
+const MYCA_PROJECT_REGEX = /MYCA with Project ID\s+([\w\-.]+)/i;
 
 // Normalizes contract IDs to uppercase for case-insensitive matching.
 function normalizeId(id) {
@@ -77,6 +78,7 @@ function toNumeric(value) {
 function buildContractValueMap(records) {
   const lookup = new Map(); // Maps contractId → aggregated budget/cost data
   const aliasMap = new Map(); // Maps alias IDs → Set of actual contract IDs
+  const projectLookup = new Map(); // Maps projectId → budget/cost data for MYCA
 
   records.forEach((row) => {
     // Normalize contract ID for consistent lookups
@@ -140,9 +142,28 @@ function buildContractValueMap(records) {
     if (costClusterMatch) {
       registerAlias(aliasMap, costClusterMatch[1], contractId);
     }
+
+    // Build project-level lookup for MYCA references
+    const projectId = row.ProjectId;
+    if (projectId) {
+      if (!projectLookup.has(projectId)) {
+        projectLookup.set(projectId, {
+          budgetValues: [],
+          costValues: [],
+        });
+      }
+
+      const projEntry = projectLookup.get(projectId);
+      if (approvedBudget !== null) {
+        projEntry.budgetValues.push(approvedBudget);
+      }
+      if (contractCost !== null) {
+        projEntry.costValues.push(contractCost);
+      }
+    }
   });
 
-  return { contractLookup: lookup, aliasMap };
+  return { contractLookup: lookup, aliasMap, projectLookup };
 }
 
 // Resolve a financial value (budget or cost) from raw data, handling clustered contract references
@@ -151,7 +172,8 @@ function resolveFinancialValue(
   contractId,
   contractLookup,
   aliasLookup,
-  field
+  field,
+  projectLookup = null
 ) {
   // Try to parse as direct numeric value first
   const numeric = toNumeric(rawValue);
@@ -161,6 +183,40 @@ function resolveFinancialValue(
       clustered: false,
       resolved: true,
       referenceId: null,
+      referenceType: 'direct',
+    };
+  }
+
+  // Check for MYCA reference first
+  const mycaMatch =
+    typeof rawValue === 'string' ? rawValue.match(MYCA_PROJECT_REGEX) : null;
+
+  if (mycaMatch && projectLookup) {
+    const refProjectId = mycaMatch[1].trim();
+    if (projectLookup.has(refProjectId)) {
+      const projEntry = projectLookup.get(refProjectId);
+      const values =
+        field === 'budget' ? projEntry.budgetValues : projEntry.costValues;
+
+      if (values.length > 0) {
+        // Use the maximum value
+        const refValue = Math.max(...values);
+        return {
+          value: refValue,
+          clustered: false,
+          resolved: true,
+          referenceId: refProjectId,
+          referenceType: 'myca',
+        };
+      }
+    }
+
+    return {
+      value: null,
+      clustered: false,
+      resolved: false,
+      referenceId: refProjectId,
+      referenceType: 'myca',
     };
   }
 
@@ -213,6 +269,7 @@ function resolveFinancialValue(
       clustered: Boolean(clusterMatch),
       resolved: true,
       referenceId: direct.referenceId,
+      referenceType: 'cluster',
     };
   }
 
@@ -226,6 +283,7 @@ function resolveFinancialValue(
           clustered: Boolean(clusterMatch),
           resolved: true,
           referenceId: aliased.referenceId,
+          referenceType: 'cluster',
         };
       }
     }
@@ -237,6 +295,7 @@ function resolveFinancialValue(
     clustered: Boolean(clusterMatch),
     resolved: false,
     referenceId: lookupId,
+    referenceType: clusterMatch ? 'cluster' : 'direct',
   };
 }
 
@@ -253,21 +312,28 @@ async function readData(filePath) {
       if (errors.length < 5) errors.push(msg);
     };
 
-    const fileContent = await fs.readFile(filePath);
+    const fileContent = await fs.readFile(filePath, 'utf8');
     const records = parse(fileContent, {
       columns: true,
       skip_empty_lines: true,
       trim: true,
     });
 
-    const { contractLookup: contractValueLookup, aliasMap: clusterAliasMap } =
-      buildContractValueMap(records);
+    const {
+      contractLookup: contractValueLookup,
+      aliasMap: clusterAliasMap,
+      projectLookup: projectValueLookup,
+    } = buildContractValueMap(records);
     const clusterStats = {
       budgetResolved: 0,
       budgetUnresolved: 0,
       costResolved: 0,
       costUnresolved: 0,
       unresolvedIds: new Set(),
+      mycaBudgetResolved: 0,
+      mycaBudgetUnresolved: 0,
+      mycaCostResolved: 0,
+      mycaCostUnresolved: 0,
     };
 
     // Iterate parsed records (rows)
@@ -280,9 +346,16 @@ async function readData(filePath) {
         row.ContractId,
         contractValueLookup,
         clusterAliasMap,
-        'budget'
+        'budget',
+        projectValueLookup
       );
-      if (budgetResult.clustered) {
+      if (budgetResult.referenceType === 'myca') {
+        if (budgetResult.resolved) {
+          clusterStats.mycaBudgetResolved++;
+        } else {
+          clusterStats.mycaBudgetUnresolved++;
+        }
+      } else if (budgetResult.clustered) {
         if (budgetResult.resolved) {
           clusterStats.budgetResolved++;
         } else {
@@ -299,9 +372,16 @@ async function readData(filePath) {
         row.ContractId,
         contractValueLookup,
         clusterAliasMap,
-        'cost'
+        'cost',
+        projectValueLookup
       );
-      if (costResult.clustered) {
+      if (costResult.referenceType === 'myca') {
+        if (costResult.resolved) {
+          clusterStats.mycaCostResolved++;
+        } else {
+          clusterStats.mycaCostUnresolved++;
+        }
+      } else if (costResult.clustered) {
         if (costResult.resolved) {
           clusterStats.costResolved++;
         } else {
@@ -453,6 +533,16 @@ async function readData(filePath) {
       }
     }
 
+    const totalMycaResolved =
+      clusterStats.mycaBudgetResolved + clusterStats.mycaCostResolved;
+    const totalMycaUnresolved =
+      clusterStats.mycaBudgetUnresolved + clusterStats.mycaCostUnresolved;
+    if (totalMycaResolved > 0 || totalMycaUnresolved > 0) {
+      console.log(
+        `MYCA references: ${totalMycaResolved.toLocaleString()} resolved, ${totalMycaUnresolved.toLocaleString()} unresolved`
+      );
+    }
+
     console.log(
       `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for 2021-2023)\n`
     );
@@ -582,7 +672,7 @@ async function generateReport1(data) {
   // Write to file
   const outputFile = 'report1_regional_summary.csv';
   try {
-    await fs.writeFile(outputFile, csvContent);
+    await fs.writeFile(outputFile, csvContent, 'utf8');
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 1 to '${outputFile}'. ${err.message}`
@@ -677,7 +767,7 @@ async function generateReport2(data) {
   // Write to file
   const outputFile = 'report2_contractor_ranking.csv';
   try {
-    await fs.writeFile(outputFile, csvContent);
+    await fs.writeFile(outputFile, csvContent, 'utf8');
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 2 to '${outputFile}'. ${err.message}`
@@ -788,7 +878,7 @@ async function generateReport3(data) {
   // Write to file
   const outputFile = 'report3_annual_trends.csv';
   try {
-    await fs.writeFile(outputFile, csvContent);
+    await fs.writeFile(outputFile, csvContent, 'utf8');
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 3 to '${outputFile}'. ${err.message}`
@@ -814,11 +904,11 @@ function displayReport1(reportData) {
   reportData.forEach((row) => {
     const region = row.Region.padEnd(32);
     const island = row.MainIsland.padEnd(10);
-    const budget = row.TotalApprovedBudget.toLocaleString({
+    const budget = row.TotalApprovedBudget.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
-    const savings = row.MedianCostSavings.toLocaleString({
+    const savings = row.MedianCostSavings.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(13);
@@ -853,13 +943,13 @@ function displayReport2(reportData) {
         ? row.Contractor.substring(0, 44) + '...'
         : row.Contractor
     ).padEnd(47);
-    const cost = row.TotalContractCost.toLocaleString({
+    const cost = row.TotalContractCost.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
     const projects = row.NumProjects.toString().padEnd(11);
     const delay = row.AvgCompletionDelayDays.toFixed(1).padEnd(8);
-    const savings = row.TotalCostSavings.toLocaleString({
+    const savings = row.TotalCostSavings.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(17);
@@ -894,7 +984,7 @@ function displayReport3(reportData) {
         : row.TypeOfWork
     ).padEnd(45);
     const projects = row.TotalProjects.toString().padEnd(13);
-    const avgSavings = row.AvgCostSavings.toLocaleString({
+    const avgSavings = row.AvgCostSavings.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).padEnd(14);
