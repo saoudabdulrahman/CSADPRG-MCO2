@@ -19,6 +19,13 @@ const TOP_CONTRACTORS_LIMIT = 15;
 const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
 const MYCA_PROJECT_REGEX = /MYCA with Project ID\s+([\w\-.]+)/i;
+const YEAR_FILTER_START = 2021;
+const YEAR_FILTER_END = 2023;
+const DELAY_DAYS_THRESHOLD = 30; // used for delaysOver30 calculation
+const MAX_SAMPLE_ERRORS = 5; // max number of sample errors to display
+const YOY_BASELINE_YEAR = '2021';
+const PERCENT_SCALE = 100; // multiplier for percentages and normalized scores
+const MAX_PERCENT = 100; // maximum percent value (for capping indices)
 
 // Normalizes contract IDs to uppercase for case-insensitive matching.
 function normalizeId(id) {
@@ -59,6 +66,9 @@ function toNumeric(value) {
     return Number.isFinite(value) ? value : null;
   }
   if (typeof value === 'string') {
+    // If the string contains alphabetic characters (letters), treat as non-numeric to avoid
+    // incorrectly parsing references like "Clustered with Contract ID ABC-123" into -123.
+    if (/[A-Za-z]/.test(value)) return null;
     // Remove currency symbols, commas, and whitespace.
     let normalized = value.replace(/\s+/g, '');
     normalized = normalized.replace(/[^\d\-().]/g, ''); // keep digits, minus, parentheses, dot
@@ -87,9 +97,22 @@ function buildContractValueMap(records) {
       return;
     }
 
-    // Parse financial values
-    const approvedBudget = toNumeric(row.ApprovedBudgetForContract);
-    const contractCost = toNumeric(row.ContractCost);
+    // Parse financial values, but avoid trying to parse cluster or MYCA references as numbers
+    const isBudgetClusterOrMyca =
+      typeof row.ApprovedBudgetForContract === 'string' &&
+      (row.ApprovedBudgetForContract.match(CLUSTERED_CONTRACT_REGEX) ||
+        row.ApprovedBudgetForContract.match(MYCA_PROJECT_REGEX));
+    const isCostClusterOrMyca =
+      typeof row.ContractCost === 'string' &&
+      (row.ContractCost.match(CLUSTERED_CONTRACT_REGEX) ||
+        row.ContractCost.match(MYCA_PROJECT_REGEX));
+
+    const approvedBudget = isBudgetClusterOrMyca
+      ? null
+      : toNumeric(row.ApprovedBudgetForContract);
+    const contractCost = isCostClusterOrMyca
+      ? null
+      : toNumeric(row.ContractCost);
 
     // Initialize lookup entry if this is first occurrence of this contract
     if (!lookup.has(contractId)) {
@@ -175,18 +198,6 @@ function resolveFinancialValue(
   field,
   projectLookup = null
 ) {
-  // Try to parse as direct numeric value first
-  const numeric = toNumeric(rawValue);
-  if (numeric !== null) {
-    return {
-      value: numeric,
-      clustered: false,
-      resolved: true,
-      referenceId: null,
-      referenceType: 'direct',
-    };
-  }
-
   // Check for MYCA reference first
   const mycaMatch =
     typeof rawValue === 'string' ? rawValue.match(MYCA_PROJECT_REGEX) : null;
@@ -225,6 +236,20 @@ function resolveFinancialValue(
     typeof rawValue === 'string'
       ? rawValue.match(CLUSTERED_CONTRACT_REGEX)
       : null;
+
+  // If the value wasn't handled as MYCA or CLUSTER, try numeric parsing as a fallback
+  if (!clusterMatch) {
+    const numeric = toNumeric(rawValue);
+    if (numeric !== null) {
+      return {
+        value: numeric,
+        clustered: false,
+        resolved: true,
+        referenceId: null,
+        referenceType: 'direct',
+      };
+    }
+  }
   // Determine which ID to look up: clustered reference ID or current contract ID
   const lookupId =
     (clusterMatch && normalizeId(clusterMatch[1])) ||
@@ -289,6 +314,27 @@ function resolveFinancialValue(
     }
   }
 
+  // As a fallback, if we were resolving a cluster and it failed, try resolving using the
+  // current contract ID to handle cases where the cluster text references a missing
+  // or alternate ID.
+  const normalizedContractId = normalizeId(contractId);
+  if (
+    clusterMatch &&
+    normalizedContractId &&
+    normalizedContractId !== lookupId
+  ) {
+    const fallback = resolveFromLookup(normalizedContractId);
+    if (fallback) {
+      return {
+        value: fallback.refValue,
+        clustered: Boolean(clusterMatch),
+        resolved: true,
+        referenceId: fallback.referenceId,
+        referenceType: 'cluster',
+      };
+    }
+  }
+
   // Unable to resolve - return null with metadata
   return {
     value: null,
@@ -307,9 +353,9 @@ async function readData(filePath) {
     let missingValueCount = 0;
     const errors = [];
 
-    // Helper to log errors (max 5)
+    // Helper to log errors (limit sample size)
     const logError = (msg) => {
-      if (errors.length < 5) errors.push(msg);
+      if (errors.length < MAX_SAMPLE_ERRORS) errors.push(msg);
     };
 
     const fileContent = await fs.readFile(filePath, 'utf8');
@@ -365,7 +411,8 @@ async function readData(filePath) {
           }
         }
       }
-      row.ApprovedBudgetForContract = budgetResult.value ?? 0;
+      // Use null for unresolved values so we can exclude them from numeric aggregates
+      row.ApprovedBudgetForContract = budgetResult.value ?? null;
 
       const costResult = resolveFinancialValue(
         row.ContractCost,
@@ -391,7 +438,7 @@ async function readData(filePath) {
           }
         }
       }
-      row.ContractCost = costResult.value ?? 0;
+      row.ContractCost = costResult.value ?? null;
 
       // Validate required fields
       if (!row.StartDate || !row.ProjectId || !row.ProjectName) {
@@ -407,9 +454,9 @@ async function readData(filePath) {
         continue;
       }
 
-      // Filter for years 2021-2023
+      // Filter for years using constants
       const year = parseInt(row.StartDate.split('-')[0]);
-      if (year >= 2021 && year <= 2023) {
+      if (year >= YEAR_FILTER_START && year <= YEAR_FILTER_END) {
         allRows.push(row);
       }
     }
@@ -427,7 +474,9 @@ async function readData(filePath) {
       console.log(`  - Total errors: ${totalErrors.toLocaleString()}`);
 
       if (errors.length > 0) {
-        console.log(`\nSample errors (first ${errors.length}):`);
+        console.log(
+          `\nSample errors (first ${Math.min(MAX_SAMPLE_ERRORS, errors.length)}):`
+        );
         errors.forEach((err) => console.log(`  ${err}`));
       }
       console.log(''); // Empty line for spacing
@@ -467,8 +516,12 @@ async function readData(filePath) {
     let imputedCount = 0;
     const processedRows = allRows.map((row) => {
       // Convert financial fields to numbers (we previously normalized)
-      const approvedBudget = row.ApprovedBudgetForContract || 0;
-      const contractCost = row.ContractCost || 0;
+      const approvedBudget = Number.isFinite(row.ApprovedBudgetForContract)
+        ? row.ApprovedBudgetForContract
+        : null;
+      const contractCost = Number.isFinite(row.ContractCost)
+        ? row.ContractCost
+        : null;
 
       // Impute missing lat/long with provincial averages
       let lat = parseFloat(row.ProjectLatitude);
@@ -485,7 +538,10 @@ async function readData(filePath) {
       long = Number.isFinite(long) ? long : null;
 
       // Calculate derived fields
-      const costSavings = approvedBudget - contractCost;
+      const costSavings =
+        approvedBudget !== null && contractCost !== null
+          ? approvedBudget - contractCost
+          : null;
       // Use StartDate as fallback if ActualCompletionDate is missing
       const completionDate = isValidDate(row.ActualCompletionDate)
         ? row.ActualCompletionDate
@@ -537,14 +593,15 @@ async function readData(filePath) {
       clusterStats.mycaBudgetResolved + clusterStats.mycaCostResolved;
     const totalMycaUnresolved =
       clusterStats.mycaBudgetUnresolved + clusterStats.mycaCostUnresolved;
-    if (totalMycaResolved > 0 || totalMycaUnresolved > 0) {
+    // Only display MYCA reference logs when there are unresolved references, to reduce noise
+    if (totalMycaUnresolved > 0) {
       console.log(
         `MYCA references: ${totalMycaResolved.toLocaleString()} resolved, ${totalMycaUnresolved.toLocaleString()} unresolved`
       );
     }
 
     console.log(
-      `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for 2021-2023)\n`
+      `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for ${YEAR_FILTER_START}-${YEAR_FILTER_END})\n`
     );
 
     return processedRows;
@@ -591,16 +648,23 @@ async function generateReport1(data) {
       };
     }
 
-    const approvedBudget = row.ApprovedBudgetForContract || 0;
-    const costSavings = row.CostSavings || 0;
-    const delayDays = row.CompletionDelayDays || 0;
+    const approvedBudget = Number.isFinite(row.ApprovedBudgetForContract)
+      ? row.ApprovedBudgetForContract
+      : null;
+    const costSavings = Number.isFinite(row.CostSavings)
+      ? row.CostSavings
+      : null;
+    const delayDays = Number.isFinite(row.CompletionDelayDays)
+      ? row.CompletionDelayDays
+      : 0;
 
-    groupedData[key].approvedBudgets.push(approvedBudget);
-    groupedData[key].costSavings.push(costSavings);
+    if (approvedBudget !== null)
+      groupedData[key].approvedBudgets.push(approvedBudget);
+    if (costSavings !== null) groupedData[key].costSavings.push(costSavings);
     groupedData[key].delayDays.push(delayDays);
     groupedData[key].totalProjects++;
 
-    if (delayDays > 30) {
+    if (delayDays > DELAY_DAYS_THRESHOLD) {
       groupedData[key].delaysOver30++;
     }
   });
@@ -616,12 +680,12 @@ async function generateReport1(data) {
       group.delayDays.reduce((sum, val) => sum + val, 0) /
       group.delayDays.length;
     const percentDelaysOver30 =
-      (group.delaysOver30 / group.totalProjects) * 100;
+      (group.delaysOver30 / group.totalProjects) * PERCENT_SCALE;
 
     // Efficiency Score: (median savings / average delay) * 100, normalized to 0-100
     let efficiencyScore = 0;
     if (avgDelayDays > 0) {
-      const rawScore = (medianCostSavings / avgDelayDays) * 100;
+      const rawScore = (medianCostSavings / avgDelayDays) * PERCENT_SCALE;
       // Normalize to 0-100 scale using min-max normalization
       // This will be relative to the max score in the dataset
       efficiencyScore = rawScore;
@@ -645,7 +709,13 @@ async function generateReport1(data) {
   if (maxScore > minScore) {
     reportData.forEach((row) => {
       row.EfficiencyScore =
-        ((row.EfficiencyScore - minScore) / (maxScore - minScore)) * 100;
+        ((row.EfficiencyScore - minScore) / (maxScore - minScore)) *
+        PERCENT_SCALE;
+    });
+  } else {
+    // If all scores are the same, normalize to 100 if non-zero, otherwise 0.
+    reportData.forEach((row) => {
+      row.EfficiencyScore = maxScore > 0 ? 100 : 0;
     });
   }
 
@@ -657,15 +727,7 @@ async function generateReport1(data) {
     'Region,MainIsland,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore';
   const csvRows = reportData.map(
     (row) =>
-      `${row.Region},${row.MainIsland},${row.TotalApprovedBudget.toFixed(
-        2
-      )},${row.MedianCostSavings.toFixed(
-        2
-      )},${row.AvgCompletionDelayDays.toFixed(
-        2
-      )},${row.PercentDelaysOver30Days.toFixed(
-        2
-      )},${row.EfficiencyScore.toFixed(2)}`
+      `${row.Region},${row.MainIsland},${row.TotalApprovedBudget.toFixed(2)},${row.MedianCostSavings.toFixed(2)},${row.AvgCompletionDelayDays.toFixed(2)},${row.PercentDelaysOver30Days.toFixed(2)},${row.EfficiencyScore.toFixed(2)}`
   );
   const csvContent = [csvHeader, ...csvRows].join('\n');
 
@@ -702,8 +764,10 @@ async function generateReport2(data) {
       };
     }
 
-    const contractCost = row.ContractCost || 0;
-    const costSavings = row.CostSavings || 0;
+    const contractCost = Number.isFinite(row.ContractCost)
+      ? row.ContractCost
+      : 0;
+    const costSavings = Number.isFinite(row.CostSavings) ? row.CostSavings : 0;
     const delayDays = row.CompletionDelayDays || 0;
 
     groupedData[contractor].projectCount++;
@@ -728,7 +792,10 @@ async function generateReport2(data) {
           0,
           group.totalCostSavings / group.totalContractCost
         );
-        reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
+        reliabilityIndex = Math.min(
+          MAX_PERCENT,
+          delayFactor * savingsRatio * PERCENT_SCALE
+        );
       }
 
       const riskFlag =
@@ -804,9 +871,11 @@ async function generateReport3(data) {
     }
 
     // Add project data to the group
-    const costSavings = row.CostSavings || 0;
+    const costSavings = Number.isFinite(row.CostSavings)
+      ? row.CostSavings
+      : null;
     groupedData[key].totalProjects++;
-    groupedData[key].costSavings.push(costSavings);
+    if (costSavings !== null) groupedData[key].costSavings.push(costSavings);
   });
 
   // Calculate metrics for each group
@@ -814,14 +883,19 @@ async function generateReport3(data) {
     const totalProjects = group.totalProjects;
 
     // Calculate average cost savings
+    const costSavingsSum = group.costSavings.reduce((sum, val) => sum + val, 0);
+    const costSavingsCount = group.costSavings.length;
     const avgCostSavings =
-      group.costSavings.reduce((sum, val) => sum + val, 0) / totalProjects;
+      costSavingsCount > 0 ? costSavingsSum / costSavingsCount : 0;
 
-    // Calculate overrun rate (% of projects with negative savings)
+    // Calculate overrun rate (% of projects with negative savings among those with values)
     const projectsWithOverrun = group.costSavings.filter(
       (savings) => savings < 0
     ).length;
-    const overrunRate = (projectsWithOverrun / totalProjects) * 100;
+    const overrunRate =
+      costSavingsCount > 0
+        ? (projectsWithOverrun / costSavingsCount) * PERCENT_SCALE
+        : 0;
 
     return {
       FundingYear: group.fundingYear,
@@ -845,7 +919,7 @@ async function generateReport3(data) {
   // First, create a map of 2021 baseline values by TypeOfWork
   const baseline2021 = {};
   reportData.forEach((row) => {
-    if (row.FundingYear === '2021') {
+    if (String(row.FundingYear) === String(YOY_BASELINE_YEAR)) {
       baseline2021[row.TypeOfWork] = row.AvgCostSavings;
     }
   });
@@ -854,13 +928,13 @@ async function generateReport3(data) {
   reportData.forEach((row) => {
     const baselineValue = baseline2021[row.TypeOfWork];
 
-    if (row.FundingYear === '2021') {
+    if (String(row.FundingYear) === String(YOY_BASELINE_YEAR)) {
       // 2021 is the baseline, so change is 0%
       row.YoYChange = 0;
     } else if (baselineValue !== undefined && baselineValue !== 0) {
       // Calculate % change from baseline
       row.YoYChange =
-        ((row.AvgCostSavings - baselineValue) / baselineValue) * 100;
+        ((row.AvgCostSavings - baselineValue) / baselineValue) * PERCENT_SCALE;
     } else {
       // No baseline available or baseline is zero
       row.YoYChange = null;
@@ -893,7 +967,7 @@ async function generateReport3(data) {
 function displayReport1(reportData) {
   console.log('Report 1: Regional Flood Mitigation Efficiency Summary\n');
   console.log('Regional Flood Mitigation Efficiency Summary');
-  console.log('(Filtered: 2021-2023 Projects)\n');
+  console.log(`(Filtered: ${YEAR_FILTER_START}-${YEAR_FILTER_END} Projects)\n`);
   console.log(
     '| Region                           | MainIsland | TotalBudget       | MedianSavings | AvgDelay | HighDelayPct | EfficiencyScore |'
   );
@@ -928,7 +1002,9 @@ function displayReport1(reportData) {
 function displayReport2(reportData) {
   console.log('Report 2: Top Contractors Performance Ranking\n');
   console.log('Top Contractors Performance Ranking');
-  console.log('(Top 15 by TotalCost, >=5 Projects)\n');
+  console.log(
+    `(Top ${TOP_CONTRACTORS_LIMIT} by TotalCost, >=${MIN_PROJECT_COUNT} Projects)\n`
+  );
   console.log(
     '| Rank | Contractor                                      | TotalCost         | NumProjects | AvgDelay | TotalSavings      | ReliabilityIndex | RiskFlag  |'
   );
