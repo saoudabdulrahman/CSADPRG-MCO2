@@ -475,7 +475,7 @@ async function readData(filePath) {
 
       if (errors.length > 0) {
         console.log(
-          `\nSample errors (first ${MAX_SAMPLE_ERRORS || errors.length}):`
+          `\nSample errors (first ${Math.min(MAX_SAMPLE_ERRORS, errors.length)}):`
         );
         errors.forEach((err) => console.log(`  ${err}`));
       }
