@@ -19,6 +19,13 @@ const TOP_CONTRACTORS_LIMIT = 15;
 const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CLUSTERED_CONTRACT_REGEX = /Clustered with Contract ID\s+([\w\-.]+)/i;
 const MYCA_PROJECT_REGEX = /MYCA with Project ID\s+([\w\-.]+)/i;
+const YEAR_FILTER_START = 2021;
+const YEAR_FILTER_END = 2023;
+const DELAY_DAYS_THRESHOLD = 30; // used for delaysOver30 calculation
+const MAX_SAMPLE_ERRORS = 5; // max number of sample errors to display
+const YOY_BASELINE_YEAR = '2021';
+const PERCENT_SCALE = 100; // multiplier for percentages and normalized scores
+const MAX_PERCENT = 100; // maximum percent value (for capping indices)
 
 // Normalizes contract IDs to uppercase for case-insensitive matching.
 function normalizeId(id) {
@@ -344,9 +351,9 @@ async function readData(filePath) {
     let missingValueCount = 0;
     const errors = [];
 
-    // Helper to log errors (max 5)
+    // Helper to log errors (limit sample size)
     const logError = (msg) => {
-      if (errors.length < 5) errors.push(msg);
+      if (errors.length < MAX_SAMPLE_ERRORS) errors.push(msg);
     };
 
     const fileContent = await fs.readFile(filePath, 'utf8');
@@ -445,9 +452,9 @@ async function readData(filePath) {
         continue;
       }
 
-      // Filter for years 2021-2023
+      // Filter for years using constants
       const year = parseInt(row.StartDate.split('-')[0]);
-      if (year >= 2021 && year <= 2023) {
+      if (year >= YEAR_FILTER_START && year <= YEAR_FILTER_END) {
         allRows.push(row);
       }
     }
@@ -465,7 +472,9 @@ async function readData(filePath) {
       console.log(`  - Total errors: ${totalErrors.toLocaleString()}`);
 
       if (errors.length > 0) {
-        console.log(`\nSample errors (first ${errors.length}):`);
+        console.log(
+          `\nSample errors (first ${MAX_SAMPLE_ERRORS || errors.length}):`
+        );
         errors.forEach((err) => console.log(`  ${err}`));
       }
       console.log(''); // Empty line for spacing
@@ -590,7 +599,7 @@ async function readData(filePath) {
     }
 
     console.log(
-      `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for 2021-2023)\n`
+      `Processing dataset... (${totalRows.toLocaleString()} rows loaded, ${processedRows.length.toLocaleString()} filtered for ${YEAR_FILTER_START}-${YEAR_FILTER_END})\n`
     );
 
     return processedRows;
@@ -653,7 +662,7 @@ async function generateReport1(data) {
     groupedData[key].delayDays.push(delayDays);
     groupedData[key].totalProjects++;
 
-    if (delayDays > 30) {
+    if (delayDays > DELAY_DAYS_THRESHOLD) {
       groupedData[key].delaysOver30++;
     }
   });
@@ -669,12 +678,12 @@ async function generateReport1(data) {
       group.delayDays.reduce((sum, val) => sum + val, 0) /
       group.delayDays.length;
     const percentDelaysOver30 =
-      (group.delaysOver30 / group.totalProjects) * 100;
+      (group.delaysOver30 / group.totalProjects) * PERCENT_SCALE;
 
     // Efficiency Score: (median savings / average delay) * 100, normalized to 0-100
     let efficiencyScore = 0;
     if (avgDelayDays > 0) {
-      const rawScore = (medianCostSavings / avgDelayDays) * 100;
+      const rawScore = (medianCostSavings / avgDelayDays) * PERCENT_SCALE;
       // Normalize to 0-100 scale using min-max normalization
       // This will be relative to the max score in the dataset
       efficiencyScore = rawScore;
@@ -698,7 +707,10 @@ async function generateReport1(data) {
   if (maxScore > minScore) {
     reportData.forEach((row) => {
       row.EfficiencyScore =
-        ((row.EfficiencyScore - minScore) / (maxScore - minScore)) * 100;
+        ((row.EfficiencyScore - minScore) / (maxScore - minScore)) *
+        PERCENT_SCALE;
+      ((row.EfficiencyScore - minScore) / (maxScore - minScore)) *
+        PERCENT_SCALE;
     });
   } else {
     // If all scores are the same, normalize to 100 if non-zero, otherwise 0.
@@ -715,15 +727,7 @@ async function generateReport1(data) {
     'Region,MainIsland,TotalApprovedBudget,MedianCostSavings,AvgCompletionDelayDays,PercentDelaysOver30Days,EfficiencyScore';
   const csvRows = reportData.map(
     (row) =>
-      `${row.Region},${row.MainIsland},${row.TotalApprovedBudget.toFixed(
-        2
-      )},${row.MedianCostSavings.toFixed(
-        2
-      )},${row.AvgCompletionDelayDays.toFixed(
-        2
-      )},${row.PercentDelaysOver30Days.toFixed(
-        2
-      )},${row.EfficiencyScore.toFixed(2)}`
+      `${row.Region},${row.MainIsland},${row.TotalApprovedBudget.toFixed(2)},${row.MedianCostSavings.toFixed(2)},${row.AvgCompletionDelayDays.toFixed(2)},${row.PercentDelaysOver30Days.toFixed(2)},${row.EfficiencyScore.toFixed(2)}`
   );
   const csvContent = [csvHeader, ...csvRows].join('\n');
 
@@ -788,7 +792,14 @@ async function generateReport2(data) {
           0,
           group.totalCostSavings / group.totalContractCost
         );
-        reliabilityIndex = Math.min(100, delayFactor * savingsRatio * 100);
+        reliabilityIndex = Math.min(
+          MAX_PERCENT,
+          delayFactor * savingsRatio * PERCENT_SCALE
+        );
+        reliabilityIndex = Math.min(
+          MAX_PERCENT,
+          delayFactor * savingsRatio * PERCENT_SCALE
+        );
       }
 
       const riskFlag =
@@ -864,10 +875,11 @@ async function generateReport3(data) {
     }
 
     // Add project data to the group
-    const costSavings = Number.isFinite(row.CostSavings) ? row.CostSavings : 0;
+    const costSavings = Number.isFinite(row.CostSavings)
+      ? row.CostSavings
+      : null;
     groupedData[key].totalProjects++;
-    if (Number.isFinite(costSavings))
-      groupedData[key].costSavings.push(costSavings);
+    if (costSavings !== null) groupedData[key].costSavings.push(costSavings);
   });
 
   // Calculate metrics for each group
@@ -885,7 +897,9 @@ async function generateReport3(data) {
       (savings) => savings < 0
     ).length;
     const overrunRate =
-      costSavingsCount > 0 ? (projectsWithOverrun / costSavingsCount) * 100 : 0;
+      costSavingsCount > 0
+        ? (projectsWithOverrun / costSavingsCount) * PERCENT_SCALE
+        : 0;
 
     return {
       FundingYear: group.fundingYear,
@@ -909,7 +923,7 @@ async function generateReport3(data) {
   // First, create a map of 2021 baseline values by TypeOfWork
   const baseline2021 = {};
   reportData.forEach((row) => {
-    if (row.FundingYear === '2021') {
+    if (String(row.FundingYear) === String(YOY_BASELINE_YEAR)) {
       baseline2021[row.TypeOfWork] = row.AvgCostSavings;
     }
   });
@@ -918,13 +932,13 @@ async function generateReport3(data) {
   reportData.forEach((row) => {
     const baselineValue = baseline2021[row.TypeOfWork];
 
-    if (row.FundingYear === '2021') {
+    if (String(row.FundingYear) === String(YOY_BASELINE_YEAR)) {
       // 2021 is the baseline, so change is 0%
       row.YoYChange = 0;
     } else if (baselineValue !== undefined && baselineValue !== 0) {
       // Calculate % change from baseline
       row.YoYChange =
-        ((row.AvgCostSavings - baselineValue) / baselineValue) * 100;
+        ((row.AvgCostSavings - baselineValue) / baselineValue) * PERCENT_SCALE;
     } else {
       // No baseline available or baseline is zero
       row.YoYChange = null;
@@ -957,7 +971,7 @@ async function generateReport3(data) {
 function displayReport1(reportData) {
   console.log('Report 1: Regional Flood Mitigation Efficiency Summary\n');
   console.log('Regional Flood Mitigation Efficiency Summary');
-  console.log('(Filtered: 2021-2023 Projects)\n');
+  console.log(`(Filtered: ${YEAR_FILTER_START}-${YEAR_FILTER_END} Projects)\n`);
   console.log(
     '| Region                           | MainIsland | TotalBudget       | MedianSavings | AvgDelay | HighDelayPct | EfficiencyScore |'
   );
@@ -966,8 +980,8 @@ function displayReport1(reportData) {
   );
 
   reportData.forEach((row) => {
-    const region = row.Region.padEnd(32);
-    const island = row.MainIsland.padEnd(10);
+    const region = row.Region.padEnd(2);
+    const island = row.MainIsland.padEnd(2);
     const budget = row.TotalApprovedBudget.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
@@ -992,7 +1006,9 @@ function displayReport1(reportData) {
 function displayReport2(reportData) {
   console.log('Report 2: Top Contractors Performance Ranking\n');
   console.log('Top Contractors Performance Ranking');
-  console.log('(Top 15 by TotalCost, >=5 Projects)\n');
+  console.log(
+    `(Top ${TOP_CONTRACTORS_LIMIT} by TotalCost, >=${MIN_PROJECT_COUNT} Projects)\n`
+  );
   console.log(
     '| Rank | Contractor                                      | TotalCost         | NumProjects | AvgDelay | TotalSavings      | ReliabilityIndex | RiskFlag  |'
   );
