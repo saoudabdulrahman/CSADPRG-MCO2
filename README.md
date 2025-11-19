@@ -98,7 +98,7 @@ npm start
 Or directly with Node:
 
 ```bash
-node app.js
+node MCO2_3_JavaScript.js
 ```
 
 The application will:
@@ -121,7 +121,7 @@ The pipeline generates the following files:
 
 ```
 JavaScript/
-├── app.js                                  # Main application file
+├── MCO2_3_JavaScript.js                    # Main application file
 ├── dpwh_flood_control_projects.csv         # Source dataset (9,800+ rows)
 ├── package.json                            # Project dependencies and scripts
 ├── eslint.config.mjs                       # ESLint configuration
@@ -129,7 +129,8 @@ JavaScript/
 ├── README.md                               # This file
 ├── report1_regional_summary.csv            # Generated output
 ├── report2_contractor_ranking.csv          # Generated output
-└── report3_annual_trends.csv               # Generated output
+├── report3_annual_trends.csv               # Generated output
+└── summary.json                            # Generated output
 ```
 
 ## DATA PROCESSING WORKFLOW
