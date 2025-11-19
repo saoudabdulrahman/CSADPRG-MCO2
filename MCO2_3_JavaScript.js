@@ -1047,13 +1047,15 @@ async function generateSummaryJson(
     financialSummary: {
       totalSavings: parseFloat(totalSavings.toFixed(2)),
       averageSavingsPerProject: parseFloat(
-        (totalSavings / totalProjects).toFixed(2)
+        totalProjects > 0 ? (totalSavings / totalProjects).toFixed(2) : 0
       ),
     },
     performanceSummary: {
       globalAverageDelay: parseFloat(globalAverageDelay.toFixed(2)),
       projectsWithDelaysOver30Days: data.filter(
-        (row) => row.CompletionDelayDays > DELAY_DAYS_THRESHOLD
+        (row) =>
+          Number.isFinite(row.CompletionDelayDays) &&
+          row.CompletionDelayDays > DELAY_DAYS_THRESHOLD
       ).length,
     },
     topPerformers: {
