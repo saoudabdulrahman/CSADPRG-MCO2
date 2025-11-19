@@ -963,6 +963,127 @@ async function generateReport3(data) {
   return reportData;
 }
 
+// Generate summary.json with aggregated statistics
+async function generateSummaryJson(
+  data,
+  report1Data,
+  report2Data,
+  report3Data
+) {
+  // Calculate total projects
+  const totalProjects = data.length;
+
+  // Calculate unique contractors
+  const uniqueContractors = new Set();
+  data.forEach((row) => {
+    if (row.Contractor) uniqueContractors.add(row.Contractor);
+  });
+  const totalContractors = uniqueContractors.size;
+
+  // Calculate unique provinces
+  const uniqueProvinces = new Set();
+  data.forEach((row) => {
+    if (row.Province) uniqueProvinces.add(row.Province);
+  });
+  const totalProvinces = uniqueProvinces.size;
+
+  // Calculate global average delay
+  const delaySum = data.reduce((sum, row) => {
+    const delay = Number.isFinite(row.CompletionDelayDays)
+      ? row.CompletionDelayDays
+      : 0;
+    return sum + delay;
+  }, 0);
+  const globalAverageDelay = data.length > 0 ? delaySum / data.length : 0;
+
+  // Calculate total savings
+  const totalSavings = data.reduce((sum, row) => {
+    const savings = Number.isFinite(row.CostSavings) ? row.CostSavings : 0;
+    return sum + savings;
+  }, 0);
+
+  // Get top region by efficiency (from Report 1)
+  const topRegion =
+    report1Data.length > 0
+      ? {
+          region: report1Data[0].Region,
+          mainIsland: report1Data[0].MainIsland,
+          efficiencyScore: report1Data[0].EfficiencyScore,
+        }
+      : null;
+
+  // Get top contractor (from Report 2)
+  const topContractor =
+    report2Data.length > 0
+      ? {
+          name: report2Data[0].Contractor,
+          totalCost: report2Data[0].TotalContractCost,
+          reliabilityIndex: report2Data[0].ReliabilityIndex,
+        }
+      : null;
+
+  // Get most common project type
+  const projectTypeCounts = {};
+  data.forEach((row) => {
+    if (row.TypeOfWork) {
+      projectTypeCounts[row.TypeOfWork] =
+        (projectTypeCounts[row.TypeOfWork] || 0) + 1;
+    }
+  });
+  const mostCommonProjectType =
+    Object.keys(projectTypeCounts).length > 0
+      ? Object.entries(projectTypeCounts).sort((a, b) => b[1] - a[1])[0][0]
+      : null;
+
+  // Build summary object
+  const summary = {
+    datasetSummary: {
+      totalProjects,
+      totalContractors,
+      totalProvinces,
+      yearRange: `${YEAR_FILTER_START}-${YEAR_FILTER_END}`,
+      mostCommonProjectType,
+    },
+    financialSummary: {
+      totalSavings: parseFloat(totalSavings.toFixed(2)),
+      averageSavingsPerProject: parseFloat(
+        (totalSavings / totalProjects).toFixed(2)
+      ),
+    },
+    performanceSummary: {
+      globalAverageDelay: parseFloat(globalAverageDelay.toFixed(2)),
+      projectsWithDelaysOver30Days: data.filter(
+        (row) => row.CompletionDelayDays > DELAY_DAYS_THRESHOLD
+      ).length,
+    },
+    topPerformers: {
+      topRegion,
+      topContractor,
+    },
+    reportMetadata: {
+      generatedAt: new Date().toISOString(),
+      report1Records: report1Data.length,
+      report2Records: report2Data.length,
+      report3Records: report3Data.length,
+    },
+  };
+
+  // Write to file
+  const outputFile = 'summary.json';
+  try {
+    await fs.writeFile(outputFile, JSON.stringify(summary, null, 2), 'utf8');
+    console.log(`Summary Stats (${outputFile}):`);
+    console.log(JSON.stringify(summary) + '\n');
+  } catch (err) {
+    console.error(
+      `\nError: Failed to save summary to '${outputFile}'. ${err.message}`
+    );
+    process.exit(1);
+  }
+
+  return summary;
+}
+
 // Display Report 1
 function displayReport1(reportData) {
   console.log('Report 1: Regional Flood Mitigation Efficiency Summary\n');
@@ -1112,6 +1233,14 @@ async function showMenu() {
           displayReport1(report1Data);
           displayReport2(report2Data);
           displayReport3(report3Data);
+
+          // Generate and display summary JSON after reports
+          await generateSummaryJson(
+            loadedData,
+            report1Data,
+            report2Data,
+            report3Data
+          );
 
           rl.close();
           return;
