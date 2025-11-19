@@ -976,8 +976,8 @@ function displayReport1(reportData) {
   );
 
   reportData.forEach((row) => {
-    const region = row.Region.padEnd(2);
-    const island = row.MainIsland.padEnd(2);
+    const region = row.Region.padEnd(32);
+    const island = row.MainIsland.padEnd(10);
     const budget = row.TotalApprovedBudget.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
