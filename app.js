@@ -238,15 +238,17 @@ function resolveFinancialValue(
       : null;
 
   // If the value wasn't handled as MYCA or CLUSTER, try numeric parsing as a fallback
-  const numeric = toNumeric(rawValue);
-  if (numeric !== null) {
-    return {
-      value: numeric,
-      clustered: false,
-      resolved: true,
-      referenceId: null,
-      referenceType: 'direct',
-    };
+  if (!clusterMatch) {
+    const numeric = toNumeric(rawValue);
+    if (numeric !== null) {
+      return {
+        value: numeric,
+        clustered: false,
+        resolved: true,
+        referenceId: null,
+        referenceType: 'direct',
+      };
+    }
   }
   // Determine which ID to look up: clustered reference ID or current contract ID
   const lookupId =
