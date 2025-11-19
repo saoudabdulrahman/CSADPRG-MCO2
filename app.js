@@ -711,8 +711,6 @@ async function generateReport1(data) {
       row.EfficiencyScore =
         ((row.EfficiencyScore - minScore) / (maxScore - minScore)) *
         PERCENT_SCALE;
-      ((row.EfficiencyScore - minScore) / (maxScore - minScore)) *
-        PERCENT_SCALE;
     });
   } else {
     // If all scores are the same, normalize to 100 if non-zero, otherwise 0.
