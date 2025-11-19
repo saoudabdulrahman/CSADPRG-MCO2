@@ -912,6 +912,9 @@ async function generateReport3(data) {
     if (a.FundingYear !== b.FundingYear) {
       return parseInt(a.FundingYear) - parseInt(b.FundingYear);
     }
+    if (a.TypeOfWork !== b.TypeOfWork) {
+      return a.TypeOfWork.localeCompare(b.TypeOfWork);
+    }
     return b.AvgCostSavings - a.AvgCostSavings;
   });
 
