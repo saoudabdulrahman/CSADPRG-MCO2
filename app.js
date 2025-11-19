@@ -796,10 +796,6 @@ async function generateReport2(data) {
           MAX_PERCENT,
           delayFactor * savingsRatio * PERCENT_SCALE
         );
-        reliabilityIndex = Math.min(
-          MAX_PERCENT,
-          delayFactor * savingsRatio * PERCENT_SCALE
-        );
       }
 
       const riskFlag =
