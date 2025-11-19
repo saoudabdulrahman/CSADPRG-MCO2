@@ -265,7 +265,7 @@ npm run format
 
 ### Authors
 
-- Saoud Abdulrahman
+- Abdulrahman
 - Bilanes
 - Cruz
 - Nicolas
