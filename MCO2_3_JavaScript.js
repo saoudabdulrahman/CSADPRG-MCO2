@@ -907,12 +907,15 @@ async function generateReport3(data) {
     };
   });
 
-  // Sort by FundingYear and TypeOfWork
+  // Sort by FundingYear and AvgCostSavings
   reportData.sort((a, b) => {
     if (a.FundingYear !== b.FundingYear) {
       return parseInt(a.FundingYear) - parseInt(b.FundingYear);
     }
-    return a.TypeOfWork.localeCompare(b.TypeOfWork);
+    if (a.TypeOfWork !== b.TypeOfWork) {
+      return a.TypeOfWork.localeCompare(b.TypeOfWork);
+    }
+    return b.AvgCostSavings - a.AvgCostSavings;
   });
 
   // Calculate year-over-year changes (compared to 2021 baseline)

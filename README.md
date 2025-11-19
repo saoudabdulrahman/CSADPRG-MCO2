@@ -273,17 +273,3 @@ npm run format
 ## LICENSE
 
 This project is licensed under the MIT License - see the LICENSE file for details.
-
-## CHECKLIST
-
-- [x] REQ-0001
-- [x] REQ-0002
-- [x] REQ-0003
-- [x] REQ-0004
-- [x] REQ-0005
-- [x] REQ-0006
-- [x] REQ-0007
-- [x] REQ-0008
-- [x] REQ-0009
-- [ ] REQ-0010
-- [ ] REQ-0011
