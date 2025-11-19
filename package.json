@@ -2,10 +2,10 @@
   "name": "mco2",
   "version": "1.0.0",
   "description": "",
-  "main": "app.js",
+  "main": "MCO2_3_JavaScript.js",
   "type": "module",
   "scripts": {
-    "start": "node app.js",
+    "start": "node MCO2_3_JavaScript.js",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
