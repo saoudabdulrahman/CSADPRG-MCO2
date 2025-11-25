@@ -1,16 +1,25 @@
 {
-  "name": "mco2",
+  "name": "mco2_flood_control",
   "version": "1.0.0",
-  "description": "",
-  "main": "MCO2_3_JavaScript.js",
-  "type": "module",
-  "scripts": {
-    "start": "node MCO2_3_JavaScript.js",
-    "lint": "eslint .",
-    "format": "prettier --write ."
+  "description": "This major course output presents the development of a Data Analysis Pipeline that demonstrates fundamental concepts in programming paradigms and data processing. The application is designed to ingest a real-world CSV dataset on DPWH flood control projects, perform preprocessing, and generate three tabular reports to facilitate analysis of infrastructure trends, financial efficiencies, and performance metrics. **A key component of this project is the use of libraries or packages to process the data.**",
+  "homepage": "https://github.com/saoudabdulrahman/FloodControl#readme",
+  "bugs": {
+    "url": "https://github.com/saoudabdulrahman/FloodControl/issues"
   },
-  "author": "Saoud Abdulrahman",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saoudabdulrahman/FloodControl.git"
+  },
   "license": "MIT",
+  "author": "Saoud Abdulrahman",
+  "type": "module",
+  "main": "MCO2_3_JavaScript.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node MCO2_3_JavaScript.js",
+    "format": "prettier --write .",
+    "lint": "eslint ."
+  },
   "dependencies": {
     "csv-parse": "^6.1.0"
   },
@@ -18,8 +27,7 @@
     "@eslint/js": "^9.39.1",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.4",
     "globals": "^16.5.0",
-    "prettier": "^3.6.2"
+    "prettier": "3.6.2"
   }
 }
