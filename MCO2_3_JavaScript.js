@@ -4,12 +4,12 @@ Language: JavaScript
 Paradigm(s): Procedural, Asynchronous, Functional
 ********************/
 
-import * as readline from 'node:readline/promises';
+import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import * as fs from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { parse } from 'csv-parse/sync';
 
-const rl = readline.createInterface({ input, output });
+const rl = createInterface({ input, output });
 
 const CSV_FILE = 'dpwh_flood_control_projects.csv';
 const MIN_PROJECT_COUNT = 5;
@@ -358,7 +358,7 @@ async function readData(filePath) {
       if (errors.length < MAX_SAMPLE_ERRORS) errors.push(msg);
     };
 
-    const fileContent = await fs.readFile(filePath, 'utf8');
+    const fileContent = await readFile(filePath, 'utf8');
     const records = parse(fileContent, {
       columns: true,
       skip_empty_lines: true,
@@ -734,7 +734,7 @@ async function generateReport1(data) {
   // Write to file
   const outputFile = 'report1_regional_summary.csv';
   try {
-    await fs.writeFile(outputFile, csvContent, 'utf8');
+    await writeFile(outputFile, csvContent, 'utf8');
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 1 to '${outputFile}'. ${err.message}`
@@ -834,7 +834,7 @@ async function generateReport2(data) {
   // Write to file
   const outputFile = 'report2_contractor_ranking.csv';
   try {
-    await fs.writeFile(outputFile, csvContent, 'utf8');
+    await writeFile(outputFile, csvContent, 'utf8');
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 2 to '${outputFile}'. ${err.message}`
@@ -955,7 +955,7 @@ async function generateReport3(data) {
   // Write to file
   const outputFile = 'report3_annual_trends.csv';
   try {
-    await fs.writeFile(outputFile, csvContent, 'utf8');
+    await writeFile(outputFile, csvContent, 'utf8');
   } catch (err) {
     console.error(
       `\nError: Failed to save Report 3 to '${outputFile}'. ${err.message}`
@@ -1076,7 +1076,7 @@ async function generateSummaryJson(
   // Write to file
   const outputFile = 'summary.json';
   try {
-    await fs.writeFile(outputFile, JSON.stringify(summary, null, 2), 'utf8');
+    await writeFile(outputFile, JSON.stringify(summary, null, 2), 'utf8');
     console.log(`Summary Stats (${outputFile}):`);
     console.log(JSON.stringify(summary) + '\n');
   } catch (err) {

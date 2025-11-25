@@ -1,3 +1,15 @@
+# Visual Studio Code Files
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+!*.code-workspace
+
+# Built Visual Studio Code Extensions
+*.vsix
+
 # Logs
 logs
 *.log
@@ -81,6 +93,7 @@ out
 # Nuxt.js build / generate output
 .nuxt
 dist
+.output
 
 # Gatsby files
 .cache/
@@ -134,12 +147,11 @@ dist
 !.yarn/sdks
 !.yarn/versions
 
-# Vite logs files
+# Vite files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+.vite/
 
-/.vscode
-/node_modules
 /MCO2 Flood Control.pdf
 /report1_regional_summary.csv
 /report2_contractor_ranking.csv
