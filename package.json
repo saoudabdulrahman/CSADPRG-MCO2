@@ -15,7 +15,13 @@
   "type": "module",
   "main": "MCO2_3_JavaScript.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node MCO2_3_JavaScript.js",
+    "format": "prettier --write .",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "csv-parse": "^5.5.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
